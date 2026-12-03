@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getKeyvClient, lastRefreshHeaders } from '../../../cache'
-import { restCacheControl, restHistoryStart } from '../../../history'
 import { VaultReport } from '../../db'
 import { getReportKey, getReportLatestKey } from '../../redis'
 
@@ -17,7 +16,6 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ chainId: string; address: string }> }
 ) {
-  const requestedAt = Date.now()
   const { chainId: chainIdStr, address: addressStr } = await params
   const chainId = parseInt(chainIdStr)
   const address = addressStr.toLowerCase()
@@ -38,10 +36,7 @@ export async function GET(
     lastRefreshHeaders(REFRESH_JOB),
   ])
 
-  const cutoff = restHistoryStart()
-  const recentReports = (latest ?? []).filter(report => Number(report.blockTime) >= cutoff)
-  const historicalReports = (historical ?? []).filter(report => Number(report.blockTime) >= cutoff)
-  if (!historicalReports.length && !recentReports.length) {
+  if (!historical && !latest) {
     return NextResponse.json(
       { error: 'Not found' },
       { status: 404 }
@@ -50,16 +45,16 @@ export async function GET(
 
   // Merge: dedupe by txHash+logIndex, latest wins, keep DESC order, cap at 1000
   const latestTxKeys = new Set(
-    recentReports.map((r) => `${r.transactionHash}:${r.logIndex}`)
+    (latest || []).map((r) => `${r.transactionHash}:${r.logIndex}`)
   )
   const merged = [
-    ...recentReports,
-    ...historicalReports.filter((r) => !latestTxKeys.has(`${r.transactionHash}:${r.logIndex}`)),
+    ...(latest || []),
+    ...(historical || []).filter((r) => !latestTxKeys.has(`${r.transactionHash}:${r.logIndex}`)),
   ].slice(0, 1000)
 
   return NextResponse.json(merged, {
     headers: {
-      'Cache-Control': restCacheControl(requestedAt),
+      'Cache-Control': 'public, max-age=900, s-maxage=900, stale-while-revalidate=600',
       ...corsHeaders,
       ...refreshHeaders,
     }

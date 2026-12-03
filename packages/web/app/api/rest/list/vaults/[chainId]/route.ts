@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
-import { getCurrentState, lastRefreshHeaders } from '../../../cache'
-import { restCacheControl } from '../../../history'
-import { getCurrentList, type VaultListItem } from '../../db'
+import { getKeyvClient, lastRefreshHeaders } from '../../../cache'
+import type { VaultListItem } from '../../db'
+
+const keyv = getKeyvClient()
 
 export const runtime = 'nodejs'
 
@@ -20,7 +21,6 @@ export async function GET(
   request: Request,
   context: { params: Promise<RouteParams> },
 ) {
-  const requestedAt = Date.now()
   const { searchParams } = new URL(request.url)
   const origin = searchParams.get('origin')
 
@@ -35,11 +35,11 @@ export async function GET(
   let refreshHeaders: Record<string, string> = {}
   try {
     ;[vaults, refreshHeaders] = await Promise.all([
-      getCurrentState(`rest:list:vaults:${chainId}`, () => getCurrentList(chainId)),
+      keyv.get(`rest:list:vaults:${chainId}`) as Promise<VaultListItem[] | undefined>,
       lastRefreshHeaders(REFRESH_JOB),
     ])
   } catch (err) {
-    console.error(`REST state read failed for chainId ${chainId}:`, err)
+    console.error(`Redis read failed for chainId ${chainId}:`, err)
     throw err
   }
 
@@ -54,7 +54,7 @@ export async function GET(
   return NextResponse.json(filtered, {
     status: 200,
     headers: {
-      'cache-control': restCacheControl(requestedAt),
+      'cache-control': 'public, max-age=900, s-maxage=900, stale-while-revalidate=600',
       ...corsHeaders,
       ...refreshHeaders,
     },

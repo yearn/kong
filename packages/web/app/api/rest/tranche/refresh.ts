@@ -1,6 +1,5 @@
 import { cronDb } from '../../db/cron'
-import { cacheMSet, serializeState } from '../cache'
-import { restHistoryStart } from '../history'
+import { cacheMSet } from '../cache'
 import { getTrancheSystems } from './db'
 import { getTrancheControllersKey, getTrancheSystemKey } from './redis'
 
@@ -16,7 +15,6 @@ import { getTrancheControllersKey, getTrancheSystemKey } from './redis'
 export async function refreshTranches(): Promise<void> {
   console.time('refresh tranche')
 
-  const cutoff = restHistoryStart()
   const systems = await getTrancheSystems(cronDb)
 
   const byChain = new Map<number, typeof systems>()
@@ -31,14 +29,14 @@ export async function refreshTranches(): Promise<void> {
   for (const system of systems) {
     pairs.push([
       getTrancheSystemKey(system.chainId, system.controller),
-      serializeState(system, cutoff),
+      JSON.stringify({ value: system }),
     ])
   }
 
   for (const [chainId, chainSystems] of Array.from(byChain.entries())) {
     pairs.push([
       getTrancheControllersKey(chainId),
-      serializeState(chainSystems, cutoff),
+      JSON.stringify({ value: chainSystems }),
     ])
   }
 
