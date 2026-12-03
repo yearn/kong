@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server'
-import { getCurrentState } from '../../../cache'
-import { restCacheControl } from '../../../history'
-import { getTrancheSystems, type TrancheSystem } from '../../db'
+import { getKeyvClient } from '../../../cache'
+import type { TrancheSystem } from '../../db'
 import { getTrancheControllersKey } from '../../redis'
+
+const keyv = getKeyvClient()
 
 export const runtime = 'nodejs'
 
@@ -22,7 +23,6 @@ export async function GET(
   request: Request,
   context: { params: Promise<RouteParams> },
 ) {
-  const requestedAt = Date.now()
   const { chainId: chainIdParam } = (await context.params) ?? {}
   const chainId = parseInt(chainIdParam as string, 10)
 
@@ -32,20 +32,20 @@ export async function GET(
 
   let systems: TrancheSystem[] | undefined
   try {
-    systems = await getCurrentState(getTrancheControllersKey(chainId), () => getTrancheSystems(undefined, chainId))
+    systems = await keyv.get(getTrancheControllersKey(chainId)) as TrancheSystem[] | undefined
   } catch (err) {
-    console.error(`REST state read failed for chainId ${chainId}:`, err)
+    console.error(`Redis read failed for chainId ${chainId}:`, err)
     throw err
   }
 
-  if (!systems?.length) {
+  if (!systems) {
     return new NextResponse('Not found', { status: 404, headers: corsHeaders })
   }
 
   return NextResponse.json(systems, {
     status: 200,
     headers: {
-      'cache-control': restCacheControl(requestedAt),
+      'cache-control': 'public, max-age=900, s-maxage=900, stale-while-revalidate=600',
       ...corsHeaders,
     },
   })

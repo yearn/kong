@@ -1,6 +1,5 @@
 import { cronDb } from '../db/cron'
-import { cacheMSet, serializeState } from './cache'
-import { restHistoryStart } from './history'
+import { cacheMSet } from './cache'
 import { getVaultsWithSnapshots } from './list/db'
 import type { VaultListItem } from './list/db'
 import { getSnapshotKey } from './snapshot/redis'
@@ -24,7 +23,6 @@ import { getSnapshotKey } from './snapshot/redis'
  */
 export async function refresh(): Promise<void> {
   const started = Date.now()
-  const cutoff = restHistoryStart(started / 1000)
 
   try {
     let hadFailure = false
@@ -60,7 +58,7 @@ export async function refresh(): Promise<void> {
       if (snapshot) {
         snapshotPairs.push([
           getSnapshotKey(snapshot.chainId, snapshot.address),
-          serializeState(snapshot, cutoff),
+          JSON.stringify({ value: snapshot }),
         ])
         snapshotCount++
       }
@@ -83,14 +81,14 @@ export async function refresh(): Promise<void> {
       const chainIds = Object.keys(vaultsByChain).map(Number)
       const perChainPairs: Array<[string, string]> = chainIds.map((chainId) => [
         `rest:list:vaults:${chainId}`,
-        serializeState(vaultsByChain[chainId], cutoff),
+        JSON.stringify({ value: vaultsByChain[chainId] }),
       ])
 
       // Per-chain and `all` are flushed independently so an oversized `all`
       // payload cannot block the per-chain (or already-written snapshot) caches.
       await flush(perChainPairs, 'list per-chain')
       await flush(
-        [['rest:list:vaults:all', serializeState(listItems, cutoff)]],
+        [['rest:list:vaults:all', JSON.stringify({ value: listItems })]],
         'list all',
       )
     }
