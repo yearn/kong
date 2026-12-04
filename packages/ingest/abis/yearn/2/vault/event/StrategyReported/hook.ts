@@ -21,18 +21,18 @@ export const topics = [
 export const HarvestSchema = z.object({
   chainId: z.number(),
   address: EvmAddressSchema,
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   args: z.object({
     strategy: EvmAddressSchema,
-    gain: z.bigint({ coerce: true }),
-    loss: z.bigint({ coerce: true }),
-    debtPaid: z.bigint({ coerce: true }).default(0n),
-    totalGain: z.bigint({ coerce: true }),
-    totalLoss: z.bigint({ coerce: true }),
-    totalDebt: z.bigint({ coerce: true }),
-    debtAdded: z.bigint({ coerce: true }),
-    debtRatio: z.bigint({ coerce: true })
+    gain: z.coerce.bigint(),
+    loss: z.coerce.bigint(),
+    debtPaid: z.coerce.bigint().default(0n),
+    totalGain: z.coerce.bigint(),
+    totalLoss: z.coerce.bigint(),
+    totalDebt: z.coerce.bigint(),
+    debtAdded: z.coerce.bigint(),
+    debtRatio: z.coerce.bigint()
   })
 })
 

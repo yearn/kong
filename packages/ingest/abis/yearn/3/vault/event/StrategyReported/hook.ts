@@ -17,17 +17,17 @@ export const topics = [
 export const HarvestSchema = z.object({
   chainId: z.number(),
   address: EvmAddressSchema,
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   logIndex: z.number(),
   args: z.object({
     strategy: EvmAddressSchema,
-    gain: z.bigint({ coerce: true }),
-    loss: z.bigint({ coerce: true }),
-    current_debt: z.bigint({ coerce: true }),
-    protocol_fees: z.bigint({ coerce: true }),
-    total_fees: z.bigint({ coerce: true }),
-    total_refunds: z.bigint({ coerce: true })
+    gain: z.coerce.bigint(),
+    loss: z.coerce.bigint(),
+    current_debt: z.coerce.bigint(),
+    protocol_fees: z.coerce.bigint(),
+    total_fees: z.coerce.bigint(),
+    total_refunds: z.coerce.bigint()
   })
 })
 

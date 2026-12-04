@@ -155,11 +155,11 @@ export async function getLatestApy(chainId: number, address: string) {
     monthlyNet: z.number().nullish(),
     inceptionNet: z.number().nullish(),
     grossApr: z.number().nullish(),
-    pricePerShare: z.bigint({ coerce: true }).nullish(),
-    weeklyPricePerShare: z.bigint({ coerce: true }).nullish(),
-    monthlyPricePerShare: z.bigint({ coerce: true }).nullish(),
-    blockNumber: z.bigint({ coerce: true }),
-    blockTime: z.bigint({ coerce: true })
+    pricePerShare: z.coerce.bigint().nullish(),
+    weeklyPricePerShare: z.coerce.bigint().nullish(),
+    monthlyPricePerShare: z.coerce.bigint().nullish(),
+    blockNumber: z.coerce.bigint(),
+    blockTime: z.coerce.bigint()
   }).parse(first)
 }
 

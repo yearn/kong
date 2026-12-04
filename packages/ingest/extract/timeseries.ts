@@ -13,10 +13,10 @@ export const DataSchema = z.object({
   // Optional for new grouped jobs. Existing persisted jobs contain only
   // outputLabel and continue through the original single-hook path.
   outputLabels: z.array(z.string()).optional(),
-  blockTime: z.bigint({ coerce: true }),
+  blockTime: z.coerce.bigint(),
   // Optional for persisted jobs created before requested-day coverage was
   // carried separately. Those jobs already have the requested day in blockTime.
-  seriesTime: z.bigint({ coerce: true }).optional(),
+  seriesTime: z.coerce.bigint().optional(),
   // Derived once per extraction so a job crossing midnight keeps the same
   // historical/open-day decision through its hook and load payload.
   isClosedDay: z.boolean().optional()

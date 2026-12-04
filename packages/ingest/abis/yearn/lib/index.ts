@@ -106,7 +106,7 @@ export async function fetchErc20(chainId: number, address: `0x${string}`) {
     address: zhexstring,
     name: z.string(),
     symbol: z.string(),
-    decimals: z.bigint({ coerce: true })
+    decimals: z.coerce.bigint()
   }).parse(rows[0])
 }
 

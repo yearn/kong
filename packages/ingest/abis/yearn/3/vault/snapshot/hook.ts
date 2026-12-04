@@ -90,7 +90,7 @@ export const SnapshotSchema = z.object({
   role_manager: EvmAddressSchema.optional(),
   use_default_queue: z.boolean().optional(),
   get_default_queue: EvmAddressSchema.array().optional(),
-  pricePerShare: z.bigint({ coerce: true }).optional()
+  pricePerShare: z.coerce.bigint().optional()
 })
 
 type Snapshot = z.infer<typeof SnapshotSchema>
@@ -253,7 +253,7 @@ export async function projectRoles(chainId: number, vault: `0x${string}`) {
 
   return z.object({
     account: zhexstring,
-    roleMask: z.bigint({ coerce: true })
+    roleMask: z.coerce.bigint()
   }).array().parse(snakeToCamelCols(roles.rows))
 }
 
@@ -298,7 +298,7 @@ export async function extractDebts(chainId: number, vault: `0x${string}`, strate
 
   const { asset, decimals } = z.object({
     asset: zhexstring.nullish(),
-    decimals: z.number({ coerce: true }).nullish()
+    decimals: z.coerce.number().nullish()
   }).parse(snapshot.rows[0] || {})
 
   if (asset && decimals && strategies) {

@@ -15,10 +15,10 @@ export default async function process(chainId: number, address: `0x${string}`, d
       token: EvmAddressSchema,
       recipient: EvmAddressSchema,
       escrow: EvmAddressSchema,
-      amount: z.bigint({ coerce: true }),
-      vesting_start: z.bigint({ coerce: true }),
-      vesting_duration: z.bigint({ coerce: true }),
-      cliff_length: z.bigint({ coerce: true }),
+      amount: z.coerce.bigint(),
+      vesting_start: z.coerce.bigint(),
+      vesting_duration: z.coerce.bigint(),
+      cliff_length: z.coerce.bigint(),
       open_claim: z.boolean()
     })
   }).parse(data)
