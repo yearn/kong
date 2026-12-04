@@ -47,3 +47,28 @@ What it pulls from **both** sides for BTC / ETH / Curve / YVUSD / YBOLD:
 - `GET /api/rest/timeseries/tvl/...` — recent `tvl`, `priceUsd`, `totalAssets`
 
 Slight intraday drift is expected; exit `1` if price-influenced fields (or missing vaults) exceed thresholds. Full options and defaults are in the [QA README](./src/quality-assurance/README.md#compare-rest-prod-forkts).
+
+## Removing unendorsed v2 vaults
+
+[`src/remove-unendorsed-v2-vaults.sql`](./src/remove-unendorsed-v2-vaults.sql) removes
+v2 vaults that Kong used to ingest from the permissionless `NewExperimentalVault`
+event and that were never endorsed. It only lists them unless `apply=1` is set.
+
+1. Deploy the ingest version that ignores `NewExperimentalVault`.
+2. Stop ingest and let its queues drain, so no queued job writes the rows back.
+3. Run against the primary, over a direct connection. Review the dry run first:
+
+   ```bash
+   psql "$URL" -f src/remove-unendorsed-v2-vaults.sql
+   psql "$URL" -v apply=1 -f src/remove-unendorsed-v2-vaults.sql
+   ```
+
+4. Start ingest. Wait for one run of `/api/cron/refresh-cache` and `/api/cron/tvl-refresh`
+   (every 30 minutes), which rebuild the vault lists and the TVL totals.
+5. Delete the per-vault REST keys, which nothing else expires. The script wrote them to a file:
+
+   ```bash
+   xargs -n 100 redis-cli -u "$REST_CACHE_REDIS_URL" DEL < remove-unendorsed-v2-vaults.redis-keys.txt
+   ```
+
+6. CDN copies expire by themselves within 25 minutes, GraphQL responses within 5.
