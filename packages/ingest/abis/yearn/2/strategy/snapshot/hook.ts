@@ -222,13 +222,13 @@ async function fetchLastReportDetail(chainId: number, address: `0x${string}`) {
   return z.object({
     chainId: z.number(),
     address: zhexstring,
-    blockNumber: z.bigint({ coerce: true }),
-    blockTime: z.bigint({ coerce: true }),
+    blockNumber: z.coerce.bigint(),
+    blockTime: z.coerce.bigint(),
     transactionHash: zhexstring,
-    profit: z.bigint({ coerce: true }),
-    loss: z.bigint({ coerce: true }),
-    debtPayment: z.bigint({ coerce: true }),
-    debtOutstanding: z.bigint({ coerce: true }),
+    profit: z.coerce.bigint(),
+    loss: z.coerce.bigint(),
+    debtPayment: z.coerce.bigint(),
+    debtOutstanding: z.coerce.bigint(),
     apr: z.object({
       gross: z.number(),
       net: z.number()

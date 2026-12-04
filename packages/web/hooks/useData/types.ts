@@ -3,12 +3,12 @@ import { z } from 'zod'
 
 const LatestBlockSchema = z.object({
   chainId: z.number(),
-  blockNumber: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
 })
 
 export const SparklinePointSchema = z.object({
   close: z.number(),
-  blockTime: z.bigint({ coerce: true })
+  blockTime: z.coerce.bigint()
 })
 
 export const VaultSchema = z.object({
@@ -30,25 +30,25 @@ const QueueSchema = z.object({
 })
 
 const DbSchema = z.object({
-  databaseSize: z.number({ coerce: true }),
-  indexHitRate: z.number({ coerce: true }),
-  cacheHitRate: z.number({ coerce: true }),
-  clients: z.number({ coerce: true })
+  databaseSize: z.coerce.number(),
+  indexHitRate: z.coerce.number(),
+  cacheHitRate: z.coerce.number(),
+  clients: z.coerce.number()
 })
 
 const MemorySchema = z.object({
-  total: z.number({ coerce: true }),
-  used: z.number({ coerce: true })
+  total: z.coerce.number(),
+  used: z.coerce.number()
 })
 
 const RedisSchema = z.object({
-  uptime: z.number({ coerce: true }),
-  clients: z.number({ coerce: true }),
+  uptime: z.coerce.number(),
+  clients: z.coerce.number(),
   memory: MemorySchema
 })
 
 const CpuSchema = z.object({
-  usage: z.number({ coerce: true })
+  usage: z.coerce.number()
 })
 
 const IngestSchema = z.object({
@@ -73,7 +73,7 @@ export const OutputSchema = z.object({
   component: z.string().nullish(),
   value: z.number(),
   period: z.string(),
-  time: z.bigint({ coerce: true })
+  time: z.coerce.bigint()
 })
 
 export const DataContextSchema = z.object({

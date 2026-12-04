@@ -21,8 +21,8 @@ export class EvmLogsExtractor {
       abiPath: z.string(),
       chainId: z.number(),
       address: zhexstring,
-      from: z.bigint({ coerce: true }),
-      to: z.bigint({ coerce: true }),
+      from: z.coerce.bigint(),
+      to: z.coerce.bigint(),
       replay: z.boolean().optional()
     }).parse(data)
 

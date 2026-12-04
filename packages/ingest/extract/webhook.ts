@@ -7,8 +7,8 @@ import { z } from 'zod'
 export const DataSchema = z.object({
   abiPath: z.string(),
   chainId: z.number(),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   subscription: WebhookSubscriptionSchema,
   vaults: z.array(zhexstring)
 })

@@ -15,7 +15,7 @@ export default async function process(chainId: number, address: `0x${string}`, d
   const { vault, asset, vaultType } = z.object({
     vault: zhexstring,
     asset: zhexstring,
-    vaultType: z.bigint({ coerce: true }).optional()
+    vaultType: z.coerce.bigint().optional()
   }).parse(data.args)
 
   const erc20 = await fetchOrExtractErc20(chainId, asset)

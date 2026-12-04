@@ -155,7 +155,7 @@ export async function _compute(vault: Thing, blockNumber: bigint, latest = false
   const { apiVersion, asset, decimals } = z.object({
     apiVersion: z.string().optional(),
     asset: EvmAddressSchema,
-    decimals: z.number({ coerce: true })
+    decimals: z.coerce.number()
   }).parse(defaults)
 
   const { priceUsd, priceSource } = await fetchErc20PriceUsd(chainId, asset, blockNumber, latest)

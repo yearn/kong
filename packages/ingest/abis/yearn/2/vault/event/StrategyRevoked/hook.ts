@@ -9,7 +9,7 @@ export const topics = [
 
 export default async function process(chainId: number, address: `0x${string}`, data: object) {
   const { args } = z.object({
-    blockNumber: z.bigint({ coerce: true }),
+    blockNumber: z.coerce.bigint(),
     args: z.object({
       strategy: zhexstring
     })

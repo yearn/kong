@@ -2,7 +2,8 @@ import db from '@/app/api/db'
 import { compare } from '@/lib/compare'
 import { mergeSnapshotSql, pickKeysSql, SnapshotRow } from '@/lib/mergeSnapshot'
 import { requestedFields } from '@/lib/requestedFields'
-import { GraphQLResolveInfo } from 'graphql'
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql'
+import { boundedCollection, collectionReadLimit } from './collectionLimit'
 
 const strategies = async (_: object, args: { chainId?: number, apiVersion?: string, erc4626?: boolean }, _context?: unknown, info?: GraphQLResolveInfo) => {
   const { chainId, apiVersion, erc4626 } = args
@@ -24,10 +25,11 @@ const strategies = async (_: object, args: { chainId?: number, apiVersion?: stri
       ON thing.chain_id = snapshot.chain_id
       AND thing.address = snapshot.address
     WHERE thing.label = $1 AND (thing.chain_id = $2 OR $2 IS NULL)
-    ORDER BY snapshot.hook->>'totalDebtUsd' DESC`,
+    ORDER BY snapshot.hook->>'totalDebtUsd' DESC
+    LIMIT ${collectionReadLimit}`,
     params)
 
-    let rows: SnapshotRow[] = result.rows.map(row => ({
+    let rows: SnapshotRow[] = boundedCollection(result.rows).map(row => ({
       chainId: row.chain_id,
       address: row.address,
       ...row.merged
@@ -49,6 +51,7 @@ const strategies = async (_: object, args: { chainId?: number, apiVersion?: stri
     return rows
 
   } catch (error) {
+    if (error instanceof GraphQLError) throw error
     console.error(error)
     throw new Error('!strategies')
   }
