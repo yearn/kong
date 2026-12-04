@@ -51,8 +51,8 @@ Uptime Kuma URL named in its route file.
 | `/api/cron/tvl-refresh` | `*/30 * * * *` | 300 |
 | `/api/cron/timeseries-refresh` | `0 * * * *` | 300 |
 | `/api/cron/timeseries-refresh-historical` | `15 2 * * *` | 800 |
-| `/api/cron/reports-refresh` | manual only | 300 |
-| `/api/cron/reports-refresh-historical` | manual only | 800 |
+| `/api/cron/reports-refresh` | `45 * * * *` | 300 |
+| `/api/cron/reports-refresh-historical` | `10 3 * * *` | 800 |
 
 The historical timeseries job runs daily, capped at 800s (`maxDuration`). Cached
 series refresh from their last successful refresh day minus two UTC days, replacing
