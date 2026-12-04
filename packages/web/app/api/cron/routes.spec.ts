@@ -57,7 +57,7 @@ const ROUTES = [
     job: refreshReportsLatest,
     kumaEnvVar: 'UPTIME_KUMA_PUSH_URL_REPORTS_REFRESH',
     maxDuration: 300,
-    scheduled: false,
+    scheduled: true,
   },
   {
     path: '/api/cron/reports-refresh-historical',
@@ -65,7 +65,7 @@ const ROUTES = [
     job: refreshReportsHistorical,
     kumaEnvVar: 'UPTIME_KUMA_PUSH_URL_REPORTS_HISTORICAL',
     maxDuration: 800,
-    scheduled: false,
+    scheduled: true,
   },
 ]
 
@@ -85,6 +85,8 @@ describe('cron routes', () => {
       { path: '/api/cron/tvl-refresh', schedule: '*/30 * * * *' },
       { path: '/api/cron/timeseries-refresh', schedule: '0 * * * *' },
       { path: '/api/cron/timeseries-refresh-historical', schedule: '15 2 * * *' },
+      { path: '/api/cron/reports-refresh', schedule: '45 * * * *' },
+      { path: '/api/cron/reports-refresh-historical', schedule: '10 3 * * *' },
     ])
   })
 
