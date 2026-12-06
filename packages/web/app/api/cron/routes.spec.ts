@@ -117,4 +117,15 @@ describe('cron routes', () => {
       assert.match(fetchMock.mock.calls[0][0] as string, new RegExp(route.kumaEnvVar))
     })
   }
+
+  it('the historical timeseries cron only appends, within a build budget, whatever the env says', async () => {
+    vi.stubEnv('CRON_SECRET', 'secret')
+    vi.stubEnv('TIMESERIES_HISTORICAL_FULL_REFRESH', 'true')
+    const { GET } = await import('./timeseries-refresh-historical/route')
+    const before = Date.now()
+    await GET(new Request('http://localhost/api/cron/timeseries-refresh-historical', { headers: { authorization: 'Bearer secret' } }))
+    const [options] = refreshHistorical.mock.calls[0] as unknown as [{ deadline: number, rebuild?: boolean, since?: number }]
+    assert.deepEqual(Object.keys(options), ['deadline'])
+    assert.ok(options.deadline >= before + 600_000 && options.deadline <= Date.now() + 600_000)
+  })
 })

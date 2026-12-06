@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getKeyvClient, lastRefreshHeaders } from '../../../../cache'
+import { assembleRows } from '../../../history'
 import { labels } from '../../../labels'
-import { getTimeseriesKey, getTimeseriesLatestKey } from '../../../redis'
+import { getTimeseriesHistoryKey, getTimeseriesKey, getTimeseriesLatestKey } from '../../../redis'
+import { readHash } from '../../../store'
 
 export const runtime = 'nodejs'
 
@@ -50,23 +52,26 @@ export async function GET(
 
   const addressLower = address.toLowerCase()
   const chainIdNum = Number(chainId)
-  const historicalKey = getTimeseriesKey(entry.label, chainIdNum, addressLower)
+  const historyKey = getTimeseriesHistoryKey(entry.label, chainIdNum, addressLower)
+  const legacyKey = getTimeseriesKey(entry.label, chainIdNum, addressLower)
   const latestKey = getTimeseriesLatestKey(entry.label, chainIdNum, addressLower)
 
   let historical: TimeseriesEntry[] = []
   let latest: TimeseriesEntry[] = []
   let refreshHeaders: Record<string, string> = {}
   try {
-    const [historicalCached, latestCached, headers] = await Promise.all([
-      timeseriesKeyv.get(historicalKey),
+    const [history, latestCached, headers] = await Promise.all([
+      readHash(historyKey),
       timeseriesKeyv.get(latestKey),
       lastRefreshHeaders(REFRESH_JOB),
     ])
-    historical = (historicalCached as TimeseriesEntry[]) || []
+    // Until refresh-historical has migrated a series, serve its legacy blob.
+    historical = (assembleRows(history) as TimeseriesEntry[] | undefined)
+      ?? ((await timeseriesKeyv.get(legacyKey)) as TimeseriesEntry[]) ?? []
     latest = (latestCached as TimeseriesEntry[]) || []
     refreshHeaders = headers
   } catch (err) {
-    console.error(`Redis read failed for ${historicalKey}:`, err)
+    console.error(`Redis read failed for ${historyKey}:`, err)
     throw err
   }
 

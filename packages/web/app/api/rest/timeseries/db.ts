@@ -148,23 +148,42 @@ export async function getRecentTimeseries(
   return result.rows as TimeseriesRow[]
 }
 
-export async function getTimeseriesSince(
+const RANGES_PER_QUERY = 50
+
+/**
+ * Daily buckets for [from, to) epoch-second ranges, which must be disjoint and
+ * day-aligned. One UNION ALL branch per range, each a plain index range scan
+ * that TimescaleDB can prune to its chunks at plan time. Measured on the
+ * replica: head+window 0.5ms planning + 0.1ms, 16 ranges ~3ms; an OR/ANY
+ * predicate scans the whole series (5,131 vs 57 buffers) and a LATERAL join
+ * over unnest() spends ~22ms planning every chunk.
+ */
+export async function getTimeseriesRanges(
   chainId: number,
   address: string,
   label: string,
-  since: number,
+  ranges: Array<[number, number]>,
   pool: Pool = db,
 ): Promise<TimeseriesRow[]> {
-  const result = await pool.query(`
-    SELECT component,
-      COALESCE(AVG(NULLIF(value, 0)), 0) AS value,
-      time_bucket('1 day'::interval, series_time) AS time
-    FROM output
-    WHERE chain_id = $1 AND address = $2 AND label = $3
-      AND series_time >= to_timestamp($4::double precision)
-    GROUP BY component, time
-    HAVING COUNT(value) > 0
-    ORDER BY time ASC
-  `, [chainId, getAddress(address as `0x${string}`), label, since])
-  return result.rows as TimeseriesRow[]
+  const rows: TimeseriesRow[] = []
+  for (let i = 0; i < ranges.length; i += RANGES_PER_QUERY) {
+    const chunk = ranges.slice(i, i + RANGES_PER_QUERY)
+    const branches = chunk.map((_, j) => `(
+      SELECT component,
+        COALESCE(AVG(NULLIF(value, 0)), 0) AS value,
+        time_bucket('1 day'::interval, series_time) AS time
+      FROM output
+      WHERE chain_id = $1 AND address = $2 AND label = $3
+        AND series_time >= to_timestamp($${4 + 2 * j}::double precision)
+        AND series_time < to_timestamp($${5 + 2 * j}::double precision)
+      GROUP BY component, time
+      HAVING COUNT(value) > 0
+    )`)
+    const result = await pool.query(
+      `SELECT * FROM (${branches.join(' UNION ALL ')}) bucket ORDER BY time ASC`,
+      [chainId, getAddress(address as `0x${string}`), label, ...chunk.flat()],
+    )
+    rows.push(...result.rows as TimeseriesRow[])
+  }
+  return rows
 }

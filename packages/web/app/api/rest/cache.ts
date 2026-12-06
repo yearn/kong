@@ -93,6 +93,12 @@ async function connectWriteClient(): Promise<void> {
   try { await connection } finally { writeConnections.delete(client) }
 }
 
+/** The raw Redis client, connected, for commands Keyv does not offer (hashes). */
+export async function cacheClient(): Promise<typeof writeClient> {
+  await connectWriteClient()
+  return writeClient
+}
+
 export async function cacheMGet(keys: string[]): Promise<Array<string | null>> {
   if (keys.length === 0) return []
   await connectWriteClient()

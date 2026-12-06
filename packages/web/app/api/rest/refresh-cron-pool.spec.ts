@@ -32,7 +32,13 @@ vi.mock('./reports/db', () => ({
   getStrategyReports,
   getRecentStrategyReports,
 }))
-vi.mock('./cache', () => ({ cacheMSet, cacheMGet }))
+// No stored history: every series is built in full on its first refresh.
+const emptyRedis = {
+  get: async () => null,
+  hGet: async () => undefined,
+  multi: () => ({ del() {}, hSet() {}, hDel() {}, exec: async () => [] }),
+}
+vi.mock('./cache', () => ({ cacheMSet, cacheMGet, cacheClient: async () => emptyRedis }))
 
 const VAULT = { chainId: 1, address: '0x0000000000000000000000000000000000000001' }
 
