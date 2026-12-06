@@ -29,6 +29,8 @@ describe('sparkline write lifecycle', () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
   it('reuses sparse history across ingestion cycles while reading fresh current-week values', async () => {
+    // Every cycle writes, so the query count below covers sparkline reads only.
+    vi.stubEnv('OUTPUT_SKIP_UNCHANGED', 'false')
     const { getSparkline } = await import('./db')
     const { upsertBatchOutput } = await import('./load')
     let close = 20
