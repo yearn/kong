@@ -5,7 +5,7 @@ import db, { getTravelledStrides, invalidateSparkline, toUpsertSql, upsertThingD
 import { Processor } from 'lib/processor'
 import { reportRetiredJob } from '../retired-jobs'
 import { PoolClient } from 'pg'
-import { OutputSchema, SnapshotSchema, ThingSchema, zhexstring } from 'lib/types'
+import { Output, OutputSchema, SnapshotSchema, ThingSchema, zhexstring } from 'lib/types'
 import { Worker } from 'bullmq'
 import { endOfDay } from 'lib/dates'
 
@@ -119,6 +119,7 @@ export async function upsertBatchOutput(batch: any[]) {
     }
     return { ...output, series_time }
   })
+  if (await isUnchangedOpenDayBatch(outputs)) return
   const usePreparedStatements = process.env.OUTPUT_PREPARED_STATEMENTS === 'true'
   await upsertBatch(
     outputs,
@@ -131,6 +132,67 @@ export async function upsertBatchOutput(batch: any[]) {
   for (const output of outputs) {
     invalidateSparkline(output.chainId, output.address, output.label, output.blockTime)
   }
+}
+
+// Fanout re-extracts the open day every cycle (~96 a day), rewriting every row
+// of that day; measured on production, about half of those rows change no value.
+// Skip a batch only when it would change no value:
+// - Open day only. Closed days, replays and corrections always write, so a
+//   recomputed past day still records its new block.
+// - The whole batch or nothing. Readers (helpers/apy-apr.ts, lib/estimated-apr.ts)
+//   join components, and a vault's strategy rows, on one shared block_time, so
+//   advancing part of a batch would split an emission.
+// - An unchanged batch keeps its stored block_number and block_time: the block
+//   where that value was first observed today. The stored row stays a true
+//   observation, and the next real change rewrites the whole batch with its block.
+// - Omitted values never count as changes; explicit NULL compares with IS NOT
+//   DISTINCT FROM; any new row or repeated conflict key writes.
+// - APY reference blocks (block_number minus a week or a month) move with the
+//   observation block, like block_number itself, so they are not compared.
+// Set OUTPUT_SKIP_UNCHANGED=false to always write.
+type LoadedOutput = Output & { series_time: bigint }
+
+const referenceBlockComponents: Record<string, Set<string>> = {
+  'apy-bwd-delta-pps': new Set(['weeklyBlockNumber', 'monthlyBlockNumber'])
+}
+
+function comparesValue(output: LoadedOutput) {
+  if (!Object.prototype.hasOwnProperty.call(output, 'value')) return false
+  return !referenceBlockComponents[output.label]?.has(output.component ?? '')
+}
+
+export async function isUnchangedOpenDayBatch(outputs: LoadedOutput[]) {
+  if (process.env.OUTPUT_SKIP_UNCHANGED === 'false') return false
+  if (outputs.length === 0) return false
+
+  const openDay = endOfDay(BigInt(Math.floor(Date.now() / 1000)))
+  if (outputs.some(output => output.series_time !== openDay)) return false
+
+  const keys = new Set(outputs.map(({ chainId, address, label, component }) =>
+    JSON.stringify([chainId, address, label, component ?? null])
+  ))
+  if (keys.size !== outputs.length) return false
+
+  const { rows } = await db.query(`
+    SELECT count(*)::int AS unchanged
+    FROM unnest($1::int4[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bool[])
+      AS v(chain_id, address, label, component, value, compare_value)
+    JOIN output o
+      ON o.chain_id = v.chain_id AND o.address = v.address
+      AND o.label = v.label AND o.component = v.component
+    WHERE o.series_time = to_timestamp($7::double precision)
+      AND (NOT v.compare_value OR o.value IS NOT DISTINCT FROM v.value::numeric)`,
+  [
+    outputs.map(output => output.chainId),
+    outputs.map(output => output.address),
+    outputs.map(output => output.label),
+    outputs.map(output => output.component ?? null),
+    // Same text node-postgres sends for the upsert; undefined writes NULL.
+    outputs.map(output => output.value == null ? null : String(output.value)),
+    outputs.map(comparesValue),
+    Number(openDay)
+  ])
+  return rows[0].unchanged === outputs.length
 }
 
 // Keep output statement names bounded and derived from the complete SQL text so
