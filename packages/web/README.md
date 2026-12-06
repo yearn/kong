@@ -54,27 +54,50 @@ Uptime Kuma URL named in its route file.
 | `/api/cron/reports-refresh` | `45 * * * *` | 300 |
 | `/api/cron/reports-refresh-historical` | `10 3 * * *` | 800 |
 
-The historical timeseries job runs daily, capped at 800s (`maxDuration`). Cached
-series refresh from their last successful refresh day minus two UTC days, replacing
-that entire range so corrected or now-null buckets disappear. Missing or legacy cache
-entries are rebuilt in full. Each series is reconciled against full history every
-seven days; older backfills and deletions become visible at that reconciliation.
-For immediate reconciliation after a backfill, run the historical CLI with
-`TIMESERIES_HISTORICAL_FULL_REFRESH=true` (or set it for the cron invocation and unset
-it afterward). API payloads keep the same shape. The first run after upgrading
-rebuilds legacy entries once to initialize refresh metadata.
+### Historical timeseries: append-only
 
-The job logs completed full/incremental series reads, rows read from Postgres,
-serialized cache payload bytes, elapsed time, environment and deployment commit.
-Completed reads are counted even if another read or the Redis write fails; all
-in-flight reads in a failed batch settle before its summary is logged. Payload
-bytes describe generated cache values, not successful Redis writes or Postgres
-network bytes. Full histories are still read and rewritten in Redis during
-incremental refreshes.
+The historical timeseries job (`refresh-historical.ts`) runs daily, capped at 800s
+(`maxDuration`), and only appends. Each series is one Redis hash,
+`rest:timeseries:history:<label>:<chainId>:<address>`, with a `meta` field and one
+field per UTC month (`m:YYYY-MM`) of daily rows; it has no TTL. A run re-reads from
+Postgres only the days that can still change:
 
-Historical cache reads use individual Redis `GET` commands, at most five at a time,
-so a batch of histories cannot exceed Upstash's 10 MiB combined `MGET` response
-limit. A single history must still fit within the per-command limit.
+- the last refresh day minus two complete UTC days onward, extended back to the day
+  after the last stored row if that is older (a stopped series, an unfinished backfill);
+- days before the first stored row;
+- interior days with no row (`meta.gaps`), which ingest's anti-join can fill late.
+
+Rows in those ranges are replaced, so corrected or now-null buckets disappear, and only
+month fields whose content changed are written. Older months are never read or
+rewritten. A series with no hash (new vault or label, lost key) is built in full once;
+a hash with no rows is re-read in full each run until rows appear. If the newest
+stored rows vanish (a replay or delete), that series is rebuilt in full. First builds
+stop starting after 600s and resume on the next run, so a cold cache fills over
+several runs rather than timing out.
+
+Old points that change outside those ranges (a replay, a backfill script, a corrected
+price) are not picked up automatically. Repair them by hand with the CLI; nothing
+schedules it:
+
+```bash
+bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts --since=2026-11-01                  # re-read every series from a date
+bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts --rebuild --chain=1 --label=tvl-c  # full rebuild, narrowed
+bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts --rebuild                           # full rebuild of everything
+```
+
+`--chain`, `--address` and `--label` narrow any run. `TIMESERIES_HISTORICAL_FULL_REFRESH=true`
+still means `--rebuild`, for the CLI only; the cron ignores it.
+
+The REST route reads the hash (`HGETALL`) and concatenates its months. Until a series
+has a hash it serves the legacy blob (`rest:timeseries:<label>:<chainId>:<address>`),
+and the first run of this job migrates each blob into a hash without re-reading its
+history from Postgres. Blobs are left in place for rollback;
+`refresh-historical.cli.ts --delete-legacy` deletes those of migrated series. Rows are
+served as `{time, component, value}`, the shape the legacy job's parse gave them.
+
+The job logs series appended, built, migrated, rebuilt and deferred, rows read from
+Postgres, bytes and month fields written, elapsed time, environment and deployment
+commit.
 
 Database connections identify API and refresh traffic as
 `kong:web:api:<VERCEL_ENV>` and `kong:web:cron:<VERCEL_ENV>`; without `VERCEL_ENV`, the
