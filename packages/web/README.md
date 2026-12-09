@@ -41,11 +41,12 @@ Only available when `NODE_ENV=development`.
 ## Cache refresh jobs
 
 The Redis REST caches are refreshed by routes under `app/api/cron/`, scheduled by
-`crons` in `vercel.json`. Every route requires `Authorization: Bearer $CRON_SECRET`
-(Vercel Cron sends this header automatically) and pushes an up/down heartbeat to the
-Uptime Kuma URL named in its route file.
+`triggers.crons` in `wrangler.jsonc` and mapped to routes in `cron-triggers.ts`. The
+worker's `scheduled()` handler calls each route in process with
+`Authorization: Bearer $CRON_SECRET`, and each route pushes an up/down heartbeat to the
+Uptime Kuma URL named in its route file. A Workers cron run gets 15 min of wall time.
 
-| Route | Schedule | maxDuration |
+| Route | Schedule | Vercel maxDuration (s) |
 |---|---|---|
 | `/api/cron/refresh-cache` | `*/30 * * * *` | 300 |
 | `/api/cron/tvl-refresh` | `*/30 * * * *` | 300 |

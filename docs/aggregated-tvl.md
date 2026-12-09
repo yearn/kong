@@ -148,7 +148,7 @@ Follow the existing [refresh module](../packages/web/app/api/rest/refresh-vaults
 
 Add an authenticated refresh cron running every 30 minutes. Preserve the previous cached payload if refresh fails.
 
-The refresh runs through `/api/cron/tvl-refresh` on Vercel. It uses `CRON_SECRET`
+The refresh runs through `/api/cron/tvl-refresh` on the Cloudflare worker. It uses `CRON_SECRET`
 and optionally sends a heartbeat to `UPTIME_KUMA_PUSH_URL_TVL_REFRESH`.
 
 To populate the cache locally, run from the repository root:
