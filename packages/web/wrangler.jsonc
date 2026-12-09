@@ -6,8 +6,9 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "workers_dev": true,
-  "placement": { "mode": "smart" },
+  "placement": { "region": "aws:us-east-2" },
   "limits": { "cpu_ms": 300000 },
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "d944d6b5e44047898dbb753636509578" }],
   "triggers": { "crons": ["*/30 * * * *", "0 * * * *", "45 * * * *", "15 2 * * *", "10 3 * * *"] },
   "env": { "preview": { "workers_dev": true, "triggers": { "crons": [] } } }
 }
