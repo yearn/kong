@@ -7,12 +7,14 @@ on:
       - 'packages/web/**'
       - 'packages/lib/**'
       - 'bun.lock'
+      - '.github/workflows/cloudflare-deploy.yml'
   push:
     branches: [main]
     paths:
       - 'packages/web/**'
       - 'packages/lib/**'
       - 'bun.lock'
+      - '.github/workflows/cloudflare-deploy.yml'
 
 permissions:
   contents: read
