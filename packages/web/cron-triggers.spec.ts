@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { CRON_JOBS, runCronJobs } from './cron-triggers'
 
@@ -23,14 +23,15 @@ describe('runCronJobs', () => {
     assert.equal(fetch.mock.calls.length, 0)
   })
 
-  it('covers the same paths and schedules as vercel.json', () => {
-    const vercel = JSON.parse(readFileSync(path.join(__dirname, 'vercel.json'), 'utf8')) as {
-      crons: Array<{ path: string, schedule: string }>
+  it('schedules every cron expression in wrangler.jsonc and every cron route', () => {
+    const wrangler = JSON.parse(readFileSync(path.join(__dirname, 'wrangler.jsonc'), 'utf8')) as {
+      triggers: { crons: string[] }
     }
-    const fromVercel = vercel.crons.map(({ path, schedule }) => `${schedule} ${path}`).sort()
-    const fromWorker = Object.entries(CRON_JOBS)
-      .flatMap(([cron, jobs]) => jobs.map((job) => `${cron} /api/cron/${job}`))
-      .sort()
-    assert.deepEqual(fromWorker, fromVercel)
+    const routes = readdirSync(path.join(__dirname, 'app/api/cron'), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+
+    assert.deepEqual(Object.keys(CRON_JOBS).sort(), [...wrangler.triggers.crons].sort())
+    assert.deepEqual(Object.values(CRON_JOBS).flat().sort(), routes.sort())
   })
 })
