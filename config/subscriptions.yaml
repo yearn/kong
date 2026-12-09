@@ -1,6 +1,6 @@
 subscriptions:
   - id: 'S_0E70A395'
-    url: 'https://kong.yearn.farm/api/webhook-healthcheck'
+    url: 'https://kong.yearn.fi/api/webhook-healthcheck'
     abiPath: 'yearn/3/vault'
     type: 'timeseries'
     labels: ['webhook-healthcheck']
