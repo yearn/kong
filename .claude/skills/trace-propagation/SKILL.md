@@ -32,7 +32,7 @@ the correct value and the first hop without it — the bottleneck is between the
 | 1 | Source service (per `config/subscriptions.yaml`) | `probes.sh source <url>` | live — computes at call time |
 | 2 | `output` table | `probes.sh output <chainId> <address> <label>` | ingest fanout runs the webhook |
 | 3 | `snapshot` table (`hook->'performance'`) | `probes.sh snapshot <chainId> <address>` | fanout runs the snapshot hook |
-| 4 | Redis REST cache (`rest:snapshot:{chainId}:{address}`) | `probes.sh redis <chainId> <address>` | `/api/cron/refresh-cache` Vercel cron runs |
+| 4 | Redis REST cache (`rest:snapshot:{chainId}:{address}`) | `probes.sh redis <chainId> <address>` | `/api/cron/refresh-cache` worker cron runs |
 | 5 | Public REST API / CDN edge | `probes.sh rest <chainId> <address>` | CDN TTL expires (`s-maxage=900`) |
 
 Start by resolving the label to its subscription in `config/subscriptions.yaml`
@@ -63,8 +63,8 @@ come back ascending, so without it you get the oldest points).
   daily; read `snapshot.block_time` advancing instead). The `config/abis.yaml` cron
   `start:` flag only controls BullMQ job registration at ingest boot — prod is driven
   elsewhere. `/api/cron/refresh-cache` is scheduled `*/30 * * * *` in
-  `packages/web/vercel.json`; Vercel Cron fires close to schedule — check the project's
-  cron/function logs in Vercel before concluding anything is broken. The CDN adds up to
+  `packages/web/wrangler.jsonc` and runs on the `kong` Cloudflare worker — check its
+  Workers cron events before concluding anything is broken. The CDN adds up to
   15 min on top of Redis.
 - **Neon sleeps**: the replica suspends when idle; the first connection fails with
   "Control plane request failed". `probes.sh` retries automatically.
