@@ -1,5 +1,5 @@
 import { types as pgTypes } from 'pg'
-import { cloudflareEnv } from '../request-scope'
+import { inWorkerRequest } from '../request-scope'
 
 const WORKER_POOL_MAX = 4
 
@@ -18,8 +18,5 @@ export const postgresConnection = {
 }
 
 export function postgresOptions(max: number) {
-  const env = cloudflareEnv()
-  if (!env) return { ...postgresConnection, max }
-  const connection = env.HYPERDRIVE ? { connectionString: env.HYPERDRIVE.connectionString } : postgresConnection
-  return { ...connection, max: Math.min(max, WORKER_POOL_MAX) }
+  return { ...postgresConnection, max: inWorkerRequest() ? Math.min(max, WORKER_POOL_MAX) : max }
 }

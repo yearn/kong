@@ -8,6 +8,6 @@
   "workers_dev": true,
   "placement": { "mode": "smart" },
   "limits": { "cpu_ms": 300000 },
-  "triggers": { "crons": [] },
+  "triggers": { "crons": ["*/30 * * * *", "0 * * * *", "45 * * * *", "15 2 * * *", "10 3 * * *"] },
   "env": { "preview": { "workers_dev": true, "triggers": { "crons": [] } } }
 }
