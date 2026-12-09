@@ -1,7 +1,5 @@
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 
-type CloudflareEnv = { HYPERDRIVE?: { connectionString: string } }
-
 function cloudflareContext() {
   try {
     return getCloudflareContext()
@@ -10,8 +8,8 @@ function cloudflareContext() {
   }
 }
 
-export function cloudflareEnv(): CloudflareEnv | undefined {
-  return cloudflareContext()?.env as CloudflareEnv | undefined
+export function inWorkerRequest() {
+  return cloudflareContext() !== undefined
 }
 
 export function perRequest<T extends object>(create: () => T): () => T {
