@@ -1,7 +1,0 @@
-{
-  "fluid": true,
-  "regions": [
-    "cle1"
-  ],
-  "installCommand": "bun install --frozen-lockfile"
-}
