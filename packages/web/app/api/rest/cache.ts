@@ -2,15 +2,17 @@ import { createKeyv } from '@keyv/redis'
 import { createClient } from '@redis/client'
 import { delegate, perRequest } from '../request-scope'
 
+const redisOptions = { url: process.env.REST_CACHE_REDIS_URL || 'redis://localhost:6379', disableClientInfo: true }
+
 const currentWriteClient = perRequest(() => {
-  const client = createClient({ url: process.env.REST_CACHE_REDIS_URL || 'redis://localhost:6379' })
+  const client = createClient(redisOptions)
   client.on('error', (error) => console.error('rest cache write client', error))
   return client
 })
 
 export const writeClient = delegate(currentWriteClient)
 
-const keyv = delegate(perRequest(() => createKeyv(process.env.REST_CACHE_REDIS_URL || 'redis://localhost:6379')))
+const keyv = delegate(perRequest(() => createKeyv(redisOptions)))
 
 const DEFAULT_REDIS_MSET_TARGET_BYTES = 8 * 1024 * 1024
 const REDIS_MSET_HARD_LIMIT_BYTES = 10 * 1024 * 1024
