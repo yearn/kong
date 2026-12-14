@@ -53,9 +53,11 @@
     "@types/react-timeago": "4.1.7",
     "@typescript-eslint/eslint-plugin": "8.69.0",
     "@typescript-eslint/parser": "8.69.0",
+    "cf": "1.1.0",
     "eslint": "9.39.5",
     "tailwindcss": "4.3.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
+    "vite": "8.3.1",
     "vitest": "4.1.11",
     "wrangler": "4.163.0"
   }
