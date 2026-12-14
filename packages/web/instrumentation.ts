@@ -6,7 +6,6 @@ import { getRequestDiagnostics, safeRequestException } from './lib/request-diagn
 export function register() {}
 
 export const onRequestError: Instrumentation.onRequestError = async (error, request, context) => {
-  if (process.env.NEXT_RUNTIME !== 'nodejs') return
   const sentry = await import('lib/sentry')
   const diagnostics = getRequestDiagnostics(error)
   sentry.captureException(safeRequestException(error, diagnostics), {

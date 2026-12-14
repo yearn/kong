@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { CRON_JOBS, runCronJobs } from './cron-triggers'
 
@@ -23,15 +23,14 @@ describe('runCronJobs', () => {
     assert.equal(fetch.mock.calls.length, 0)
   })
 
-  it('schedules every cron expression in wrangler.jsonc and every cron route', () => {
-    const wrangler = JSON.parse(readFileSync(path.join(__dirname, 'wrangler.jsonc'), 'utf8')) as {
-      triggers: { crons: string[] }
-    }
+  it('schedules every cron expression in cloudflare.config.ts and every cron route', async () => {
+    const { default: config } = await import('./cloudflare.config')
+    const worker = typeof config.worker === 'function' ? await config.worker({ mode: 'production' } as never) : config.worker
     const routes = readdirSync(path.join(__dirname, 'app/api/cron'), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
 
-    assert.deepEqual(Object.keys(CRON_JOBS).sort(), [...wrangler.triggers.crons].sort())
+    assert.deepEqual(worker.triggers?.map((trigger) => 'schedule' in trigger && trigger.schedule).sort(), Object.keys(CRON_JOBS).sort())
     assert.deepEqual(Object.values(CRON_JOBS).flat().sort(), routes.sort())
   })
 })
