@@ -79,8 +79,9 @@ describe('cron routes', () => {
   })
 
   it('schedules exactly the routes meant to run on a timer, at the documented cadence', async () => {
-    const vercelConfig = await import('../../../vercel.json')
-    assert.deepEqual(vercelConfig.default.crons, [
+    const { CRON_JOBS } = await import('../../../cron-triggers')
+    const crons = Object.entries(CRON_JOBS).flatMap(([schedule, jobs]) => jobs.map((job) => ({ path: `/api/cron/${job}`, schedule })))
+    assert.deepEqual(crons, [
       { path: '/api/cron/refresh-cache', schedule: '*/30 * * * *' },
       { path: '/api/cron/tvl-refresh', schedule: '*/30 * * * *' },
       { path: '/api/cron/timeseries-refresh', schedule: '0 * * * *' },
