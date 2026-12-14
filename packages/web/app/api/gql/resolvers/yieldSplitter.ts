@@ -1,7 +1,9 @@
 import db from '@/app/api/db'
-import { compareEvmAddresses, EvmAddressSchema } from 'lib/types'
+import { GraphQLError } from 'graphql'
+import { EvmAddressSchema } from 'lib/types'
 import { getAddress } from 'viem'
 import { z } from 'zod'
+import { boundedCollection, collectionReadLimit } from './collectionLimit'
 
 const NewYieldSplitterLogSchema = z.object({
   chainId: z.number(),
@@ -27,10 +29,13 @@ const newYieldSplitterLogs = async (_: object, args: { chainId?: number, address
       evmlog
     WHERE
       (chain_id = $1 OR $1 IS NULL) AND (address = $2 OR $2 IS NULL)
-      AND event_name = 'NewYieldSplitter';`,
-    [chainId, address ? getAddress(address) : null])
+      AND event_name = 'NewYieldSplitter'
+      AND ($3::text IS NULL OR lower(args->>$3) = lower($4))
+    LIMIT ${collectionReadLimit};`,
+    [chainId, address ? getAddress(address) : null, splitter ? 'strategy' : vault ? 'vault' : want ? 'want' : null,
+      splitter || vault || want || null])
 
-    const results = NewYieldSplitterLogSchema.array().parse(result.rows.map(row => ({
+    return NewYieldSplitterLogSchema.array().parse(boundedCollection(result.rows).map(row => ({
       chainId: row.chain_id,
       address: row.address,
       splitter: row.args.strategy,
@@ -38,16 +43,8 @@ const newYieldSplitterLogs = async (_: object, args: { chainId?: number, address
       want: row.args.want,
     })))
 
-    const filter = results.filter(result => {
-      if (splitter) return compareEvmAddresses(result.splitter, splitter)
-      if (vault) return compareEvmAddresses(result.vault, vault)
-      if (want) return compareEvmAddresses(result.want, want)
-      return true
-    })
-
-    return filter
-
   } catch (error) {
+    if (error instanceof GraphQLError) throw error
     console.error(error)
     throw new Error('!things')
   }

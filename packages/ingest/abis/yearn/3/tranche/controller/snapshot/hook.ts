@@ -19,13 +19,13 @@ export const TrancheAccountingSchema = z.object({
   registered: z.boolean(),
   accrualPaused: z.boolean(),
   excessShareBps: z.number(),
-  targetRatePerSecondWad: z.bigint({ coerce: true }),
-  baselineAssets: z.bigint({ coerce: true }),
-  lastAccrual: z.bigint({ coerce: true }),
-  pendingExcess: z.bigint({ coerce: true }),
-  liveAssets: z.bigint({ coerce: true }),
-  claim: z.bigint({ coerce: true }),
-  covered: z.bigint({ coerce: true })
+  targetRatePerSecondWad: z.coerce.bigint(),
+  baselineAssets: z.coerce.bigint(),
+  lastAccrual: z.coerce.bigint(),
+  pendingExcess: z.coerce.bigint(),
+  liveAssets: z.coerce.bigint(),
+  claim: z.coerce.bigint(),
+  covered: z.coerce.bigint()
 })
 
 export type TrancheAccounting = z.infer<typeof TrancheAccountingSchema>
@@ -33,12 +33,12 @@ export type TrancheAccounting = z.infer<typeof TrancheAccountingSchema>
 export type TrancheRef = { address: EvmAddress, priority: number }
 
 export const SnapshotSchema = z.object({
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   VAULT: EvmAddressSchema,
   ASSET: EvmAddressSchema,
   reserveVault: EvmAddressSchema.optional(),
-  tranchesLength: z.bigint({ coerce: true }).optional()
+  tranchesLength: z.coerce.bigint().optional()
 })
 
 type Snapshot = z.infer<typeof SnapshotSchema>

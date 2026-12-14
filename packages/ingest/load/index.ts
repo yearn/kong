@@ -61,8 +61,8 @@ export async function upsertEvmLog(data: object) {
   const { chainId, address, from, to, batch } = z.object({
     chainId: z.number(),
     address: zhexstring,
-    from: z.bigint({ coerce: true }),
-    to: z.bigint({ coerce: true }),
+    from: z.coerce.bigint(),
+    to: z.coerce.bigint(),
     batch: z.array(types.EvmLogSchema)
   }).parse(data)
 

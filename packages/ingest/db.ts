@@ -200,7 +200,7 @@ async function querySparkline(chainId: number, address: string, label: string, c
     address: z.string(),
     label: z.string(),
     component: z.string().nullish(),
-    blockTime: z.bigint({ coerce: true }),
+    blockTime: z.coerce.bigint(),
     close: z.number()
   }).array().parse(result.rows)
 }

@@ -5,8 +5,8 @@ import * as dates from './dates'
 
 export const BlockSchema = z.object({
   chainId: z.number(),
-  number: z.bigint({ coerce: true }),
-  timestamp: z.bigint({ coerce: true })
+  number: z.coerce.bigint(),
+  timestamp: z.coerce.bigint()
 })
 
 export type Block = z.infer<typeof BlockSchema>

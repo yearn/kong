@@ -10,8 +10,8 @@ const AddressSchema = z.custom<`0x${string}`>(
 const KongBatchWebhookSchema = z.object({
   abiPath: z.string(),
   chainId: z.number(),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   subscription: z.object({
     id: z.string(),
     url: z.string().url(),
@@ -32,8 +32,8 @@ const OutputSchema = z.object({
     if(result.success && isFinite(result.data)) return result.data
     return undefined
   }).nullish(),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true })
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint()
 })
 
 export async function OPTIONS() {

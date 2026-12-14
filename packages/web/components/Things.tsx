@@ -9,14 +9,14 @@ import { useMemo } from 'react'
 const IndexStatsSchema = z.object({
   things: z.array(z.object({
     label: z.string(),
-    count: z.number({ coerce: true })
+    count: z.coerce.number()
   })),
   things_total: z.number().optional().default(0),
   output_total: z.number().optional().default(0),
   evmlog_total: z.number().optional().default(0),
   eventCounts: z.array(z.object({
     event_name: z.string(),
-    count: z.number({ coerce: true })
+    count: z.coerce.number()
   }))
 })
 

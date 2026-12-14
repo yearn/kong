@@ -32,7 +32,7 @@ export default async function process(chainId: number, address: `0x${string}`, d
   const { vault, category } = z.object({
     vault: EvmAddressSchema,
     debtAllocator: EvmAddressSchema,
-    category: z.bigint({ coerce: true })
+    category: z.coerce.bigint()
   }).parse(data.args)
 
   const multicall = await rpcs.next(chainId).multicall({ contracts: [

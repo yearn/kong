@@ -48,6 +48,8 @@ const server = new ApolloServer({
 })
 
 const handle = startServerAndCreateNextHandler(server)
+const maxActiveRequests = 12
+let activeRequests = 0
 
 async function getGraphQLResponse(request: NextRequest): Promise<Response> {
   const tooLarge = () => Response.json({ errors: [{ message: 'GraphQL request too large.' }] }, { status: 413 })
@@ -62,11 +64,22 @@ async function getGraphQLResponse(request: NextRequest): Promise<Response> {
 }
 
 async function respondTo(request: NextRequest) {
-  const response = await withRequestDiagnostics(request, () => getGraphQLResponse(request))
-  for (const [key, value] of Object.entries(CORS_HEADERS)) {
-    response.headers.set(key, value)
+  if (activeRequests >= maxActiveRequests) {
+    return Response.json(
+      { errors: [{ message: 'GraphQL is busy. Try again shortly.' }] },
+      { status: 503, headers: { ...CORS_HEADERS, 'Retry-After': '1', 'Cache-Control': 'no-store' } }
+    )
   }
-  return response
+  activeRequests += 1
+  try {
+    const response = await withRequestDiagnostics(request, () => getGraphQLResponse(request))
+    for (const [key, value] of Object.entries(CORS_HEADERS)) {
+      response.headers.set(key, value)
+    }
+    return response
+  } finally {
+    activeRequests -= 1
+  }
 }
 
 async function OPTIONS() {

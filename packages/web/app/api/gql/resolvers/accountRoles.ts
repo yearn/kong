@@ -30,7 +30,7 @@ const accountRoles = async (_: object, args: { chainId?: number, account: `0x${s
       chainId: z.number(),
       address: zhexstring,
       account: zhexstring,
-      roleMask: z.bigint({ coerce: true })
+      roleMask: z.coerce.bigint()
     }).array().parse(snakeToCamelCols(result.rows))
 
   } catch (error) {

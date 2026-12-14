@@ -10,10 +10,10 @@ export const topics = [
 
 export default async function process(chainId: number, address: `0x${string}`, data: object) {
   const { blockNumber, blockTime, args } = z.object({
-    blockNumber: z.bigint({ coerce: true }),
-    blockTime: z.bigint({ coerce: true }).optional(),
+    blockNumber: z.coerce.bigint(),
+    blockTime: z.coerce.bigint().optional(),
     args: z.object({
-      value: z.bigint({ coerce: true })
+      value: z.coerce.bigint()
     })
   }).parse(data)
 

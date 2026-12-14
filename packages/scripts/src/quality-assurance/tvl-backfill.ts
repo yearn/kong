@@ -67,7 +67,7 @@ const VaultSchema = z.object({
   chainId: z.number(),
   address: z.string(),
   name: z.string(),
-  decimals: z.number({ coerce: true }),
+  decimals: z.coerce.number(),
   asset: AssetSchema.nullable(),
   inceptTime: z.string().nullable(),
   inceptBlock: z.string().nullable(),

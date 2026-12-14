@@ -1,5 +1,7 @@
 import db from '@/app/api/db'
 import { snakeToCamelCols } from '@/lib/strings'
+import { GraphQLError } from 'graphql'
+import { boundedCollection, collectionReadLimit } from './collectionLimit'
 
 const things = async (_: object, args: { chainId?: number, labels: string[] }) => {
   const { chainId, labels } = args
@@ -14,12 +16,14 @@ const things = async (_: object, args: { chainId?: number, labels: string[] }) =
       thing
     WHERE
       (chain_id = $1 OR $1 IS NULL)
-      AND label = ANY($2::text[]);`,
+      AND label = ANY($2::text[])
+    LIMIT ${collectionReadLimit};`,
     [chainId, labels])
 
-    return snakeToCamelCols(result.rows)
+    return snakeToCamelCols(boundedCollection(result.rows))
 
   } catch (error) {
+    if (error instanceof GraphQLError) throw error
     console.error(error)
     throw new Error('!things')
   }

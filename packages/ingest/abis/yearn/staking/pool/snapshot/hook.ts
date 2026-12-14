@@ -24,7 +24,7 @@ export const ResultSchema = z.object({
 })
 
 export const SnapshotSchema = z.object({
-  totalSupply: z.bigint({ coerce: true }),
+  totalSupply: z.coerce.bigint(),
   stakingToken: zhexstring.optional(),
   asset: zhexstring.optional()
 })

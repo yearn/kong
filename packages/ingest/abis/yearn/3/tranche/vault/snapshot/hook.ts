@@ -11,25 +11,25 @@ import hookAbi from '../../hook/abi'
 // is what that Hook currently reports for this tranche. The Hook itself gets no
 // thing and no snapshot of its own.
 export const RateLimitSchema = z.object({
-  used: z.bigint({ coerce: true }),
-  windowStart: z.bigint({ coerce: true }),
-  rateLimit: z.bigint({ coerce: true })
+  used: z.coerce.bigint(),
+  windowStart: z.coerce.bigint(),
+  rateLimit: z.coerce.bigint()
 })
 
 export const HookStateSchema = z.object({
   open: z.boolean(),
-  rateLimitWindow: z.bigint({ coerce: true }),
-  depositLimit: z.bigint({ coerce: true }),
+  rateLimitWindow: z.coerce.bigint(),
+  depositLimit: z.coerce.bigint(),
   depositRateLimit: RateLimitSchema,
   withdrawRateLimit: RateLimitSchema,
-  depositCap: z.bigint({ coerce: true }),
-  withdrawCap: z.bigint({ coerce: true })
+  depositCap: z.coerce.bigint(),
+  withdrawCap: z.coerce.bigint()
 })
 
 export type HookState = z.infer<typeof HookStateSchema>
 
 export const SnapshotSchema = z.object({
-  blockNumber: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
   hook: EvmAddressSchema.optional()
 })
 

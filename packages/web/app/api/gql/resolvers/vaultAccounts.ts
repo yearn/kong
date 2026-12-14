@@ -22,7 +22,7 @@ const vaultAccounts = async (_: object, args: { chainId?: number, vault: `0x${st
       chainId: z.number(),
       address: zhexstring,
       account: zhexstring,
-      roleMask: z.bigint({ coerce: true })
+      roleMask: z.coerce.bigint()
     }).array().parse(result.rows)
 
   } catch (error) {

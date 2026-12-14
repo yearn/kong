@@ -234,24 +234,24 @@ export function mapStrategyParams(apiVersion: string, fields: readonly bigint[])
 async function extractDebts(chainId: number, vault: `0x${string}`, data: any, strategies: `0x${string}`[]) {
   const results = z.object({
     strategy: zhexstring,
-    performanceFee: z.bigint({ coerce: true }),
-    activation: z.bigint({ coerce: true }),
-    debtRatio: z.bigint({ coerce: true }),
-    minDebtPerHarvest: z.bigint({ coerce: true }),
-    maxDebtPerHarvest: z.bigint({ coerce: true }),
-    lastReport: z.bigint({ coerce: true }),
-    totalDebt: z.bigint({ coerce: true }),
+    performanceFee: z.coerce.bigint(),
+    activation: z.coerce.bigint(),
+    debtRatio: z.coerce.bigint(),
+    minDebtPerHarvest: z.coerce.bigint(),
+    maxDebtPerHarvest: z.coerce.bigint(),
+    lastReport: z.coerce.bigint(),
+    totalDebt: z.coerce.bigint(),
     totalDebtUsd: z.number(),
-    totalGain: z.bigint({ coerce: true }),
+    totalGain: z.coerce.bigint(),
     totalGainUsd: z.number(),
-    totalLoss: z.bigint({ coerce: true }),
+    totalLoss: z.coerce.bigint(),
     totalLossUsd: z.number()
   }).array().parse([])
 
   const { apiVersion, token, decimals } = z.object({
     apiVersion: z.string(),
     token: zhexstring.nullish(),
-    decimals: z.number({ coerce: true }).nullish()
+    decimals: z.coerce.number().nullish()
   }).parse({ apiVersion: data.apiVersion, token: data.token, decimals: data.decimals })
 
   if (token == null || decimals == null || strategies.length === 0) return []

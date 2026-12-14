@@ -9,11 +9,11 @@ import { CronSchema } from './crons'
 export const SourceConfigSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
-  inceptBlock: z.bigint({ coerce: true }),
+  inceptBlock: z.coerce.bigint(),
   skip: z.boolean().optional().default(false),
   only: z.boolean().optional().default(false),
-  startBlock: z.bigint({ coerce: true }).optional(),
-  endBlock: z.bigint({ coerce: true }).optional()
+  startBlock: z.coerce.bigint().optional(),
+  endBlock: z.coerce.bigint().optional()
 })
 
 export type SourceConfig = z.infer<typeof SourceConfigSchema>

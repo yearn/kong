@@ -14,10 +14,10 @@ const VaultSchema = z.object({
 const EventSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
-  blockNumber: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
   args: z.object({
     strategy: zhexstring,
-    change_type: z.number({ coerce: true })
+    change_type: z.coerce.number()
   })
 })
 

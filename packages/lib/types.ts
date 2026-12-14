@@ -29,7 +29,7 @@ export const Erc20Schema = z.object({
   address: zhexstring,
   name: z.string(),
   symbol: z.string(),
-  decimals: z.number({ coerce: true })
+  decimals: z.coerce.number()
 })
 
 export type Erc20 = z.infer<typeof Erc20Schema>
@@ -165,11 +165,11 @@ export const OutputSchema = z.object({
     if(result.success && isFinite(result.data)) return result.data
     return undefined
   }).nullish(),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   // Optional for existing queued output jobs. `blockTime` remains the actual
   // chain block timestamp; `seriesTime` carries the requested coverage day.
-  seriesTime: z.bigint({ coerce: true }).optional()
+  seriesTime: z.coerce.bigint().optional()
 })
 
 export type Output = z.infer<typeof OutputSchema>
@@ -180,10 +180,10 @@ export const EvmLogSchema = z.object({
   eventName: z.string(),
   signature: zhexstring,
   topics: zhexstring.array(),
-  args: z.record(z.any()),
-  hook: z.record(z.any()),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  args: z.record(z.string(), z.any()),
+  hook: z.record(z.string(), z.any()),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
   logIndex: z.number(),
   transactionHash: zhexstring,
   transactionIndex: z.number()
@@ -192,8 +192,8 @@ export const EvmLogSchema = z.object({
 export type EvmLog = z.infer<typeof EvmLogSchema>
 
 export const StrideSchema = z.object({
-  from: z.bigint({ coerce: true }),
-  to: z.bigint({ coerce: true })
+  from: z.coerce.bigint(),
+  to: z.coerce.bigint()
 })
 
 export type Stride = z.infer<typeof StrideSchema>
@@ -202,7 +202,7 @@ export const ThingSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
   label: z.string(),
-  defaults: z.record(z.any())
+  defaults: z.record(z.string(), z.any())
 })
 
 export type Thing = z.infer<typeof ThingSchema>
@@ -210,10 +210,10 @@ export type Thing = z.infer<typeof ThingSchema>
 export const SnapshotSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
-  snapshot: z.record(z.any()),
-  hook: z.record(z.any()),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true })
+  snapshot: z.record(z.string(), z.any()),
+  hook: z.record(z.string(), z.any()),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint()
 })
 
 export type Snapshot = z.infer<typeof SnapshotSchema>
@@ -221,10 +221,10 @@ export type Snapshot = z.infer<typeof SnapshotSchema>
 export const PriceSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
-  priceUsd: z.number({ coerce: true }),
+  priceUsd: z.coerce.number(),
   priceSource: z.string(),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true }),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint(),
 })
 
 export type Price = z.infer<typeof PriceSchema>
@@ -234,7 +234,7 @@ export const TradeableSchema = z.object({
   token: zhexstring,
   name: z.string(),
   symbol: z.string(),
-  decimals: z.bigint({ coerce: true })
+  decimals: z.coerce.bigint()
 })
 
 export type Tradeable = z.infer<typeof TradeableSchema>

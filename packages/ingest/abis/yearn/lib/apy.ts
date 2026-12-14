@@ -18,20 +18,20 @@ export const APYSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
   weeklyNet: z.number().optional(),
-  weeklyPricePerShare: z.bigint({ coerce: true }).optional(),
-  weeklyBlockNumber: z.bigint({ coerce: true }),
+  weeklyPricePerShare: z.coerce.bigint().optional(),
+  weeklyBlockNumber: z.coerce.bigint(),
   monthlyNet: z.number().optional(),
-  monthlyPricePerShare: z.bigint({ coerce: true }).optional(),
-  monthlyBlockNumber: z.bigint({ coerce: true }),
+  monthlyPricePerShare: z.coerce.bigint().optional(),
+  monthlyBlockNumber: z.coerce.bigint(),
   inceptionNet: z.number().optional(),
-  inceptionPricePerShare: z.bigint({ coerce: true }).optional(),
-  inceptionBlockNumber: z.bigint({ coerce: true }),
+  inceptionPricePerShare: z.coerce.bigint().optional(),
+  inceptionBlockNumber: z.coerce.bigint(),
   net: z.number().optional(),
   grossApr: z.number().optional(),
-  pricePerShare: z.bigint({ coerce: true }),
-  lockedProfit: z.bigint({ coerce: true }).optional(),
-  blockNumber: z.bigint({ coerce: true }),
-  blockTime: z.bigint({ coerce: true })
+  pricePerShare: z.coerce.bigint(),
+  lockedProfit: z.coerce.bigint().optional(),
+  blockNumber: z.coerce.bigint(),
+  blockTime: z.coerce.bigint()
 })
 
 export type APY = z.infer<typeof APYSchema>

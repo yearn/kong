@@ -17,7 +17,7 @@ const IndexStatsSchema = z.object({
   evmlog_total: z.number().optional().default(0),
   eventCounts: z.array(z.object({
     event_name: z.string(),
-    count: z.number({ coerce: true })
+    count: z.coerce.number()
   }))
 })
 
