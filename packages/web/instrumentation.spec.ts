@@ -12,7 +12,6 @@ const context: Parameters<Instrumentation.onRequestError>[2] = {
 
 describe('Bugsink request error reporting', () => {
   it('captures parse-stage metadata once, sanitizes parser messages and flushes', async () => {
-    vi.stubEnv('NEXT_RUNTIME', 'nodejs')
     sentry.captureException.mockClear()
     sentry.flush.mockClear()
     const request = new Request('https://example.com/api/gql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'private-malformed-body' })
@@ -26,6 +25,5 @@ describe('Bugsink request error reporting', () => {
     expect(options.extra.diagnostics.elapsedMs).toBeGreaterThanOrEqual(0)
     expect(JSON.stringify(options) + error.stack).not.toMatch(/private-malformed-body|private-query|private-token/)
     expect(sentry.flush).toHaveBeenCalledWith(2000)
-    vi.unstubAllEnvs()
   })
 })

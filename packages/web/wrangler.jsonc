@@ -4,7 +4,7 @@
   "main": "worker.ts",
   "compatibility_date": "2026-11-10",
   "compatibility_flags": ["nodejs_compat"],
-  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "assets": { "directory": "dist/client", "binding": "ASSETS", "html_handling": "none", "not_found_handling": "none" },
   "workers_dev": true,
   "placement": { "region": "aws:us-east-2" },
   "limits": { "cpu_ms": 300000 },

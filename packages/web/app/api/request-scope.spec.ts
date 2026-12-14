@@ -1,16 +1,8 @@
 import { strict as assert } from 'node:assert'
-import { delegate, perRequest } from './request-scope'
+import { delegate, perRequest, requestScope } from './request-scope'
 
-const CONTEXT = Symbol.for('__cloudflare-context__')
-
-function inRequest<T>(ctx: object, run: () => T): T {
-  const global = globalThis as Record<symbol, unknown>
-  global[CONTEXT] = { env: {}, cf: {}, ctx }
-  try {
-    return run()
-  } finally {
-    delete global[CONTEXT]
-  }
+function inRequest<T>(run: () => T): T {
+  return requestScope.run({ env: {} }, run)
 }
 
 describe('perRequest', () => {
@@ -21,8 +13,8 @@ describe('perRequest', () => {
 
   it('gives each Workers request its own instance and reuses it within the request', () => {
     const current = perRequest(() => ({}))
-    const first = inRequest({}, () => [current(), current()])
-    const second = inRequest({}, () => current())
+    const first = inRequest(() => [current(), current()])
+    const second = inRequest(() => current())
 
     assert.equal(first[0], first[1])
     assert.notEqual(first[0], second)
@@ -39,7 +31,7 @@ describe('delegate', () => {
     }))
 
     assert.equal(client.id(), 0)
-    assert.equal(inRequest({}, () => client.id()), 1)
+    assert.equal(inRequest(() => client.id()), 1)
     assert.equal(client.id(), 0)
   })
 })

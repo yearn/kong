@@ -1,16 +1,9 @@
 import { strict as assert } from 'node:assert'
+import { requestScope } from '../request-scope'
 import { postgresOptions } from './config'
 
-const CONTEXT = Symbol.for('__cloudflare-context__')
-
 function inRequest<T>(env: object, run: () => T): T {
-  const global = globalThis as Record<symbol, unknown>
-  global[CONTEXT] = { env, cf: {}, ctx: {} }
-  try {
-    return run()
-  } finally {
-    delete global[CONTEXT]
-  }
+  return requestScope.run({ env }, run)
 }
 
 describe('postgresOptions', () => {

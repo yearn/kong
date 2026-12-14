@@ -1,4 +1,5 @@
-This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+A Next.js App Router app built with [vinext](https://vinext.dev) (Vite) and served by the Cloudflare Worker in
+`worker/index.ts`. `bun run build:cloudflare` builds it; wrangler bundles `worker.ts` for deploy.
 
 ## Getting Started
 
@@ -12,7 +13,7 @@ yarn dev
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3001](http://localhost:3001) with your browser to see the result.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
@@ -20,7 +21,7 @@ This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-opti
 
 ## MQ Dashboard (Dev Only)
 
-A queue dashboard is available at [http://localhost:3000/mq](http://localhost:3000/mq) for browsing BullMQ queues during development.
+A queue dashboard is available at [http://localhost:3001/mq](http://localhost:3001/mq) for browsing BullMQ queues during development.
 
 **Features:**
 - View all queue stats (waiting, active, completed, failed)
