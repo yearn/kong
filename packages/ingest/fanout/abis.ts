@@ -1,9 +1,21 @@
 import { abisConfig, chains, mq, sentry } from 'lib'
 import * as things from '../things'
+import db from '../db'
 import { clearNegativePriceCache } from '../prices'
 import { clearNegativeAprOracleCache } from '../abis/yearn/3/vault/timeseries/apr-oracle/hook'
 import WebhookCollector from './webhooks'
 import { findBusyMatch } from './isBusy'
+
+const DUST_REFRESH = '6 hours'
+
+async function findFreshDust(): Promise<Set<string>> {
+  const result = await db.query(`
+  SELECT chain_id, address FROM snapshot
+  WHERE (hook->'tvl'->>'close')::numeric < $1
+    AND block_time > now() - $2::interval`,
+  [Number(process.env.MIN_TVL_USD ?? 100), DUST_REFRESH])
+  return new Set(result.rows.map(row => `${row.chain_id}:${row.address}`))
+}
 
 export default class AbisFanout {
   async fanout(data: object) {
@@ -18,9 +30,14 @@ export default class AbisFanout {
       return
     }
 
-    if ((data as { replay?: { enabled?: boolean } }).replay?.enabled) {
+    const replay = (data as { replay?: { enabled?: boolean } }).replay?.enabled
+    if (replay) {
       await Promise.all([clearNegativePriceCache(), clearNegativeAprOracleCache()])
     }
+
+    // ponytail: vaults under MIN_TVL_USD refresh every DUST_REFRESH, so a deposit into
+    // one shows up that late. Wake on new evmlogs if the lag ever matters.
+    const dust = replay ? new Set<string>() : await findFreshDust()
 
     const webhookCollector = new WebhookCollector()
 
@@ -54,8 +71,10 @@ export default class AbisFanout {
               only: false
             } }
           await mq.add(mq.job.fanout.events, _data)
-          await mq.add(mq.job.extract.snapshot, _data)
-          await mq.add(mq.job.fanout.timeseries, _data)
+          if (!dust.has(`${_thing.chainId}:${_thing.address}`)) {
+            await mq.add(mq.job.extract.snapshot, _data)
+            await mq.add(mq.job.fanout.timeseries, _data)
+          }
           webhookCollector.collect(abi, _data.source)
         }
       }
