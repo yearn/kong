@@ -8,7 +8,7 @@ describe('Redis-backed Envio coverage revocation', () => {
     const source = { chainId: 31337, address: '0x0000000000000000000000000000000000000002' as `0x${string}`, abiPath: 'yearn/3/vault', fromBlock: '1', confirmationId: 'revocation-spec' }
     const pattern = `envioSourceInvalid:31337:${source.address}:${source.abiPath}:*`
     const queue = new Queue('envio-revocation-spec', { connection: { host: process.env.REDIS_HOST || 'localhost', port: Number(process.env.REDIS_PORT || 6379) } })
-    const client = await queue.client
+    const client = await queue.client as unknown as { pttl(key: string): Promise<number> }
     vi.stubEnv('USE_ENVIO', 'true'); vi.stubEnv('ENVIO_CHAINS', '31337')
     vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([source]))
     try {
