@@ -23,6 +23,17 @@ describe('perRequest', () => {
 })
 
 describe('delegate', () => {
+  it('creates nothing until the first call', () => {
+    let created = 0
+    const client = delegate(perRequest(() => {
+      created++
+      return { id: () => created }
+    }))
+
+    assert.equal(created, 0)
+    assert.equal(client.id(), 1)
+  })
+
   it('forwards calls to the instance of the current request', () => {
     let created = 0
     const client = delegate(perRequest(() => {

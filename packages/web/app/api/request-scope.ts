@@ -10,12 +10,13 @@ export function cloudflareEnv(): CloudflareEnv | undefined {
   return requestScope.getStore()?.env
 }
 
+// Lazy: Workers reject I/O (a Redis connect) while a module is being evaluated.
 export function perRequest<T extends object>(create: () => T): () => T {
-  const shared = create()
+  let shared: T | undefined
   const scoped = new WeakMap<Scope, T>()
   return () => {
     const scope = requestScope.getStore()
-    if (!scope) return shared
+    if (!scope) return shared ??= create()
     let value = scoped.get(scope)
     if (!value) scoped.set(scope, value = create())
     return value
@@ -23,7 +24,7 @@ export function perRequest<T extends object>(create: () => T): () => T {
 }
 
 export function delegate<T extends object>(current: () => T): T {
-  return new Proxy(current(), {
+  return new Proxy({} as T, {
     get(_, key) {
       const target = current()
       const value = Reflect.get(target, key)
