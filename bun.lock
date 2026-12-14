@@ -63,6 +63,7 @@
       "dependencies": {
         "@opentelemetry/api": "1.10.0",
         "@opentelemetry/exporter-metrics-otlp-http": "0.300.0",
+        "@opentelemetry/resources": "3.0.0",
         "@opentelemetry/sdk-metrics": "3.0.0",
         "@sentry/node": "10.75.3",
         "bullmq": "5.81.5",

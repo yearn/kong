@@ -39,6 +39,9 @@ async function start() {
     return
   }
 
+  // Workers can claim queued jobs immediately. Initialize Redis before any cache-backed reads.
+  await Promise.all([rpcs.up(), cache.up()])
+
   const exportsProcessor = (filePath: string): boolean => {
     const fileContent = fs.readFileSync(filePath, 'utf8')
     const regex = /export default class \S+ implements Processor/
@@ -83,8 +86,6 @@ async function start() {
 
   function up() {
     Promise.all([
-      rpcs.up(),
-      cache.up(),
       ...pools.map(pool => pool.up()),
       ...crons,
       abis,

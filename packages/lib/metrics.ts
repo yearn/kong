@@ -1,5 +1,6 @@
 import { metrics, type Counter } from '@opentelemetry/api'
 import { AggregationTemporalityPreference, OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http'
+import { defaultResource, detectResources, envDetector } from '@opentelemetry/resources'
 import { MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics'
 import { boundedEnvInt } from './env'
 
@@ -21,10 +22,13 @@ function meter() {
   if (!ENDPOINT) return null
   if (!provider) {
     const exporter = new OTLPMetricExporter({ temporalityPreference: AggregationTemporalityPreference.DELTA })
-    provider = new MeterProvider({ readers: [new PeriodicExportingMetricReader({
-      exporter,
-      exportIntervalMillis: metricExportIntervalMillis()
-    })] })
+    provider = new MeterProvider({
+      resource: defaultResource().merge(detectResources({ detectors: [envDetector] })),
+      readers: [new PeriodicExportingMetricReader({
+        exporter,
+        exportIntervalMillis: metricExportIntervalMillis()
+      })]
+    })
     metrics.setGlobalMeterProvider(provider)
   }
   return provider.getMeter('kong')

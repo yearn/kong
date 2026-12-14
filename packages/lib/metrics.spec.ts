@@ -38,6 +38,7 @@ describe('metrics', function() {
     const { port } = server.address() as { port: number }
     vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', `http://127.0.0.1:${port}/otel/v1/metrics`)
     vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_HEADERS', 'Authorization=Basic%20abc')
+    vi.stubEnv('OTEL_SERVICE_NAME', 'kong-ingest-fixture')
     vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_PROTOCOL', 'http/json')
     vi.resetModules()
     const { countMetric, flush } = await import('./metrics')
@@ -48,6 +49,7 @@ describe('metrics', function() {
     expect(bodies).to.have.length(1)
     expect(bodies[0]).to.contain('/otel/v1/metrics Basic abc')
     expect(bodies[0]).to.contain('rpc.attempt')
+    expect(bodies[0]).to.contain('kong-ingest-fixture')
   })
 
   it('opts into gzip OTLP requests only when configured', async function() {

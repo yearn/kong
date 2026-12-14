@@ -1,5 +1,40 @@
 # RPC consumption audit
 
+## December 14 production check
+
+All 71 resolved values in Doppler `kong-ingest/prd` matched Render's `ingest-v-2` service environment after the 19:47 UTC config change. The earlier comparison matched all 70 Doppler values and found two additional Render settings. The sync added `OUTPUT_SKIP_UNCHANGED=true` and removed the Render-only `NODE_VERSION=26.13.1` and `SPARKLINE_CACHE_TTL_SECONDS=86400` settings. The sparkline code defaults to the same 24-hour TTL. The worker ran `e7ed5cfe` on December 12.
+
+### What ran on December 12
+
+Render logs for 12:00–12:15 UTC contained the following job completions. The live BullMQ repeat schedule was every 15 minutes. Individual jobs can perform several RPCs or complete entirely from cached data.
+
+| Extract job | All networks | Ethereum |
+| --- | ---: | ---: |
+| Snapshot | 3,402 | 2,312 |
+| Timeseries | 1,993 | 1,186 |
+| Event log | 993 | 636 |
+
+In the same window, 487 TVL hook invocations logged both `tvl,tvl-c` together. All 487 targeted the open UTC day. The separate snapshot path logged 1,007 Ethereum v2 strategy starts. Each snapshot reads the ABI's eligible view fields, and the [v2 strategy hook](../packages/ingest/abis/yearn/2/strategy/snapshot/hook.ts) also requests the parent vault's strategy debt and probes `lendStatuses()` for the strategy. TVL grouping has no effect on those reads.
+
+On December 14, all 1,318 indexed Ethereum v2 strategies had a snapshot from the previous hour. Of those, 1,165 reported zero debt, 1,045 reported both zero debt and zero estimated total assets, and 116 reported zero debt with positive estimated total assets. The six-hour vault refresh filter merged in [PR #554](https://github.com/yearn/kong/pull/554) matched zero of the 1,318 when evaluated against the live rows. It reads `hook.tvl.close`, while the v2 strategy hook records `totalDebt` and the raw snapshot records `estimatedTotalAssets`.
+
+A slower refresh for strategies with confirmed zero debt **and** zero assets would address this workload directly. It needs continued event indexing, prompt refresh after activity, and periodic reconciliation for changes without an event. At 96 completed sweeps per day, moving an unchanged population of 1,045 such strategies to four refreshes per day would avoid 96,140 **snapshot jobs** per day. That scenario assumes the same population and schedule throughout the day. Provider savings require RPC attempt counts by caller and method.
+
+### Runtime settings
+
+| Production settings | Observed use |
+| --- | --- |
+| `HTTP_ARCHIVE_*`, `HTTP_FULLNODE_*` | All eight Chainstack networks in the December 12 chart use the same full and archive URL within each network. Both routes for Berachain and Katana use Tenderly. Sonic (146) uses its chain default. Both Mode (34443) overrides are idle because the chain is absent from the ingest chain list. |
+| `TVL_GROUPED_JOBS=true`, `REDIS_HOST`, `REDIS_PORT` | Grouped TVL jobs appeared in both logs and retained queue data. A bounded scan of production Redis found live PPS, block-header, timestamp-to-height, and token-price entries with positive TTLs. Redis reported zero evictions. Queue and cache traffic share its server-wide hit counters. |
+| `RPC_BATCH_SIZE=10` | The HTTP transport groups up to ten JSON-RPC members. Chainstack counts each member separately. [Chainstack batching explanation](https://chainstack.com/mastering-dapp-development-on-chainstack/#http-batch-request-vs-multicall-contract-qa) |
+| `RPC_METRICS=true`, `OUTBOUND_BYTES_METRICS=true`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_HEADERS`, `OTEL_SERVICE_NAME`, `SENTRY_DSN` | The metrics exporter reads the destination and headers. The deployed meter provider omits the environment resource detector for the service name. The monitoring host returned HTTP 502 during the read check, so the December 12 per-caller RPC totals remain unverified. Sentry is used for errors. |
+| `DEFAULT_START_DAYS_AGO=14`, `PRICE_SERVICE_API_KEY` | The worker uses the configured default lookback and authenticates to the price service. Historical block and PPS caching use code-defined TTLs. |
+| `OUTPUT_SKIP_UNCHANGED=true` | Suppresses unchanged current-day database writes after extraction. The RPC reads have already happened. |
+| `MQ_CONCURRENCY_MAX_PER_PROCESSOR*`, `MQ_CONCURRENCY_THRESHOLD*`, `MQ_INVENTORY=false` | Global settings apply to unsuffixed queues. Gnosis and Polygon extract queues use their explicit overrides. Other chain queues use the built-in maximum of 50 and threshold of 200. The inventory flag controls queue counters. |
+| `POSTGRES_*`, `WEBHOOK_SECRET_S_*` | Ingest uses the database connection and all four configured subscription secrets. The deployed database parser treats the string `false` in `POSTGRES_SSL_REJECT_UNAUTHORIZED` as truthy, so the connection uses certificate verification. |
+| `DOPPLER_CONFIG`, `DOPPLER_ENVIRONMENT`, `DOPPLER_PROJECT`, `RENDER_ENV_GROUP_ID` | Deployment metadata. |
+| `GQL_ENABLE_CACHE`, `GQL_PORT`, `APE_TAX_VAULTS`, `GITHUB_PERSONAL_ACCESS_TOKEN`, `USE_PRICE_SERVICE`, `WAVEYDB_*`, `YDAEMON_API`, `YPRICE_*` | No active ingest reader. The web API has its own Doppler project for GraphQL caching. |
+
 ## October 30 follow-up: recurring discovery and cache reuse
 
 This follow-up starts from `83de931d` (PR #503); its polling/checkpoint fixes are already in the baseline. The supplied October 25–28 invoice charges 60,102,493 request units at $0.00001/RU, rounding to $601.02. All other displayed usage lines are zero. This confirms request consumption is the cost to reduce; the invoice alone does not establish a provider billing error or identify the responsible jobs.
