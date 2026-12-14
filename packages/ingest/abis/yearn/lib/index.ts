@@ -4,16 +4,19 @@ import { parseAbi } from 'viem'
 import db from '../../../db'
 import { ThingSchema, zhexstring } from 'lib/types'
 import { mq } from 'lib'
+import { cache } from 'lib/cache'
+
+const FETCH_DECIMALS_TTL = 60 * 60 * 1000
 
 export async function extractDecimals(chainId: number, address: `0x${string}`) {
   return await extractUint256(chainId, address, 'decimals')
 }
 
 export async function fetchDecimals(chainId: number, address: `0x${string}`) {
-  return (await db.query(
+  return await cache.wrap(`fetchDecimals:${chainId}:${address.toLowerCase()}`, async () => (await db.query(
     'SELECT coalesce(defaults #>> \'{decimals}\', defaults #>> \'{asset, decimals}\') AS decimals FROM thing WHERE chain_id = $1 AND address = $2',
     [chainId, address]
-  )).rows[0]?.decimals as number
+  )).rows[0]?.decimals, FETCH_DECIMALS_TTL) as number
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -30,25 +33,31 @@ export async function safeFetchOrExtractDecimals(chainId: number, address: `0x${
 
 export async function fetchOrExtractDecimals(chainId: number, address: `0x${string}`) {
   const result = await fetchDecimals(chainId, address)
-  if (result) return result
-  try {
-    return Number(await extractDecimals(chainId, address))
-  } catch(_) {
-    const multicall = await rpcs.next(chainId).multicall({ contracts: [
-      { address, functionName: 'asset', abi: parseAbi(['function asset() view returns (address)']) },
-      { address, functionName: 'want', abi: parseAbi(['function want() view returns (address)']) }
-    ] })
+  if (result !== undefined && result !== null) return result
 
-    const asset = multicall[0].result ?? multicall[1].result ?? undefined
-    if (!asset) throw new Error(`!asset ${address}`)
+  return await cache.wrap(`chainDecimals:${chainId}:${address.toLowerCase()}`, async () => {
+    try {
+      return Number(await extractDecimals(chainId, address))
+    } catch(_) {
+      const multicall = await rpcs.next(chainId).multicall({ contracts: [
+        { address, functionName: 'asset', abi: parseAbi(['function asset() view returns (address)']) },
+        { address, functionName: 'want', abi: parseAbi(['function want() view returns (address)']) }
+      ] })
 
-    return Number(await extractDecimals(chainId, asset))
-  }
+      const asset = multicall[0].result ?? multicall[1].result ?? undefined
+      if (!asset) throw new Error(`!asset ${address}`)
+
+      return Number(await extractDecimals(chainId, asset))
+    }
+  }, FETCH_DECIMALS_TTL) as number
 }
 
 export async function fetchAssetAddress(chainId: number, address: `0x${string}`, label: string) {
   return (await db.query(
-    'SELECT defaults #>> \'{asset, address}\' AS address FROM thing WHERE chain_id = $1 AND address = $2 AND label = $3',
+    `SELECT coalesce(
+      defaults #>> '{asset, address}',
+      CASE WHEN jsonb_typeof(defaults->'asset') = 'string' THEN defaults #>> '{asset}' END
+    ) AS address FROM thing WHERE chain_id = $1 AND address = $2 AND label = $3`,
     [chainId, address, label])
   ).rows[0]?.address as `0x${string}`
 }

@@ -1,5 +1,69 @@
 import { strict as assert } from 'node:assert'
-import { estimateMSetRequestSize, getKeyvClient, lastRefreshHeaders, setLastRefresh, splitPairsForMSet, writeClient } from './cache'
+import { cacheMGet, cacheMSet, estimateMSetRequestSize, getKeyvClient, lastRefreshHeaders, setLastRefresh, splitPairsForMSet, writeClient } from './cache'
+
+describe('redis clients', () => {
+  it('skip the billed CLIENT SETINFO commands on connect', () => {
+    const keyvStore = getKeyvClient().store as { client: { options?: { disableClientInfo?: boolean } } }
+    assert.equal(writeClient.options?.disableClientInfo, true)
+    assert.equal(keyvStore.client.options?.disableClientInfo, true)
+  })
+})
+
+describe('cacheMGet', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('reads more than 10 MiB in individual commands with bounded concurrency and preserves key order and misses', async () => {
+    vi.spyOn(writeClient, 'connect').mockResolvedValue(writeClient as never)
+    const mGet = vi.spyOn(writeClient, 'mGet').mockRejectedValue(new Error('oversized MGET'))
+    const keys = Array.from({ length: 13 }, (_, index) => `history:${index}`)
+    const payload = 'x'.repeat(1024 * 1024)
+    let active = 0
+    let peak = 0
+    vi.spyOn(writeClient, 'get').mockImplementation(async (...args) => {
+      const key = args.length === 1 ? args[0] : args[1]
+      active++
+      peak = Math.max(peak, active)
+      await Promise.resolve()
+      active--
+      return key === keys[6] ? null : `${key}:${payload}`
+    })
+
+    const values = await cacheMGet(keys)
+
+    assert.deepEqual(values, keys.map(key => key === keys[6] ? null : `${key}:${payload}`))
+    assert.ok(values.reduce((size, value) => size + Buffer.byteLength(value ?? ''), 0) > 10 * 1024 * 1024)
+    assert.equal(peak, 5)
+    assert.equal(active, 0)
+    assert.equal(mGet.mock.calls.length, 0)
+  })
+
+  it('returns an empty result without connecting for no keys', async () => {
+    const connect = vi.spyOn(writeClient, 'connect')
+    const get = vi.spyOn(writeClient, 'get')
+
+    assert.deepEqual(await cacheMGet([]), [])
+    assert.equal(connect.mock.calls.length, 0)
+    assert.equal(get.mock.calls.length, 0)
+  })
+
+  it('settles the current batch and stops scheduling reads after a failure', async () => {
+    vi.spyOn(writeClient, 'connect').mockResolvedValue(writeClient as never)
+    const failure = new Error('Redis read failed')
+    let completed = 0
+    const get = vi.spyOn(writeClient, 'get').mockImplementation(async (...args) => {
+      const key = args.length === 1 ? args[0] : args[1]
+      if (key === 'bad') throw failure
+      await Promise.resolve()
+      completed++
+      return 'cached'
+    })
+
+    await assert.rejects(cacheMGet(['bad', 'a', 'b', 'c', 'd', 'unscheduled']), failure)
+
+    assert.equal(completed, 4)
+    assert.equal(get.mock.calls.length, 5)
+  })
+})
 
 describe('splitPairsForMSet', () => {
   it('keeps all pairs in one chunk when below the target', () => {
@@ -43,6 +107,37 @@ describe('splitPairsForMSet', () => {
 describe('rest cache write client', () => {
   it('logs redis errors instead of crashing the process', () => {
     assert.equal(writeClient.listenerCount('error'), 1)
+  })
+})
+
+describe('atomic cache publication', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('publishes both views in one command even above the chunk target', async () => {
+    vi.spyOn(writeClient, 'connect').mockResolvedValue(writeClient as never)
+    const mSet = vi.spyOn(writeClient, 'mSet').mockResolvedValue('OK')
+    const pairs: Array<[string, string]> = [
+      ['diagnostics', 'x'.repeat(8 * 1024 * 1024)],
+      ['summary', '{"chains":[]}'],
+    ]
+
+    await cacheMSet(pairs, { atomic: true })
+
+    assert.deepEqual(mSet.mock.calls, [[pairs]])
+  })
+
+  it('rejects an oversized combined publication before connecting or writing', async () => {
+    const connect = vi.spyOn(writeClient, 'connect')
+    const mSet = vi.spyOn(writeClient, 'mSet')
+    const pairs: Array<[string, string]> = [
+      ['diagnostics', 'x'.repeat(6 * 1024 * 1024)],
+      ['summary', 'x'.repeat(5 * 1024 * 1024)],
+    ]
+
+    await assert.rejects(cacheMSet(pairs, { atomic: true }), /exceeds hard limit/)
+
+    assert.equal(connect.mock.calls.length, 0)
+    assert.equal(mSet.mock.calls.length, 0)
   })
 })
 

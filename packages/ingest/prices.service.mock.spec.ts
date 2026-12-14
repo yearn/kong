@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { blockTime, first, mqAdd, multicall, query, some } = vi.hoisted(() => ({
-  blockTime: vi.fn(), first: vi.fn(), mqAdd: vi.fn(), multicall: vi.fn(), query: vi.fn(), some: vi.fn(async () => false)
+const { blockTime, first, multicall, some } = vi.hoisted(() => ({
+  blockTime: vi.fn(), first: vi.fn(), multicall: vi.fn(), some: vi.fn(async () => false)
 }))
 
-vi.mock('lib', () => ({
-  mq: { add: mqAdd, job: { load: { price: { name: 'price' } } } }
-}))
+vi.mock('lib', () => ({ mq: {} }))
 
 vi.mock('lib/blocks', () => ({
   getBlockTime: blockTime,
@@ -24,7 +22,7 @@ vi.mock('lib/cache', () => ({
 }))
 
 vi.mock('./db', () => ({
-  default: { query },
+  default: {},
   first,
   some
 }))
@@ -42,16 +40,16 @@ import processTvl from './abis/yearn/lib/tvl'
 
 const WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' as const
 const VAULT = '0x1111111111111111111111111111111111111111' as const
-const CHAIN_ID = 137 // polygon — not in the on-chain `lens` map
+const CHAIN_ID = 137
 const WETH_COIN = 'polygon:0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'
 const DAY_END = 1700006399
 
-function batchResponse(prices: Record<string, number>) {
+function batchResponse(prices: Record<string, number>, source?: string) {
   return {
     ok: true,
     json: async () => ({
       coins: Object.fromEntries(Object.entries(prices).map(([coinId, price]) => [
-        coinId, { symbol: 'TOKEN', prices: [{ timestamp: DAY_END, price }] }
+        coinId, { symbol: 'TOKEN', prices: [{ timestamp: DAY_END, price, source }] }
       ]))
     })
   }
@@ -61,14 +59,11 @@ function decodeCoins(url: string) {
   return JSON.parse(decodeURIComponent(new URL(url).searchParams.get('coins')!))
 }
 
-describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
-  const originalUsePriceService = process.env.USE_PRICE_SERVICE
+describe('fetchErc20PriceUsd', () => {
   const originalApiKey = process.env.PRICE_SERVICE_API_KEY
 
   beforeEach(() => {
-    process.env.USE_PRICE_SERVICE = 'true'
     process.env.PRICE_SERVICE_API_KEY = 'test-key'
-    mqAdd.mockReset()
     blockTime.mockReset().mockResolvedValue(1700000000n)
     first.mockReset().mockResolvedValue({
       chainId: CHAIN_ID,
@@ -83,14 +78,12 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
   })
 
   afterEach(() => {
-    if (originalUsePriceService === undefined) delete process.env.USE_PRICE_SERVICE
-    else process.env.USE_PRICE_SERVICE = originalUsePriceService
     if (originalApiKey === undefined) delete process.env.PRICE_SERVICE_API_KEY
     else process.env.PRICE_SERVICE_API_KEY = originalApiKey
     vi.unstubAllGlobals()
   })
 
-  it('returns the price service value from one batch call and never enqueues', async () => {
+  it('returns the price service value from one batch call', async () => {
     const fetchMock = vi.fn(async (requested: string) => requested.includes('batchHistorical')
       ? batchResponse({ [WETH_COIN]: 2 })
       : { ok: false, status: 500 })
@@ -101,7 +94,6 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
     expect(priceSource).to.equal('priceservice')
     expect(priceUsd).to.equal(2)
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(mqAdd).not.toHaveBeenCalled()
     const url = fetchMock.mock.calls[0][0]
     expect(url).toContain('https://prices.yearn.dev/api/prices/batchHistorical?coins=')
     expect(decodeCoins(url)).to.deep.equal({ [WETH_COIN]: [1700000000] })
@@ -125,7 +117,18 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
     expect(fetchMock.mock.calls[1][0]).to.equal(`https://prices.yearn.dev/api/prices/historical/1700000000/${WETH_COIN}`)
   })
 
-  it('returns na without an exact call when the batch stores a zero price', async () => {
+  it('accepts a batch zero write-down as a real price without an exact call', async () => {
+    const fetchMock = vi.fn(async () => batchResponse({ [WETH_COIN]: 0 }, 'write-down'))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('priceservice')
+    expect(priceUsd).to.equal(0)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a batch zero without a write-down source as na', async () => {
     const fetchMock = vi.fn(async () => batchResponse({ [WETH_COIN]: 0 }))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -134,6 +137,66 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
     expect(priceSource).to.equal('na')
     expect(priceUsd).to.equal(0)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a negative batch price as na', async () => {
+    const fetchMock = vi.fn(async () => batchResponse({ [WETH_COIN]: -5 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('na')
+    expect(priceUsd).to.equal(0)
+  })
+
+  it('keeps an exact zero without a write-down source as na', async () => {
+    const fetchMock = vi.fn(async (url: string) => url.includes('batchHistorical')
+      ? batchResponse({})
+      : { ok: true, json: async () => ({ coins: { [WETH_COIN]: { symbol: 'WETH', price: 0, source: 'enso' } } }) })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('na')
+    expect(priceUsd).to.equal(0)
+  })
+
+  it('accepts an exact zero write-down as a real price', async () => {
+    const fetchMock = vi.fn(async (url: string) => url.includes('batchHistorical')
+      ? batchResponse({})
+      : { ok: true, json: async () => ({ coins: { [WETH_COIN]: { symbol: 'alETH+ETH-f', price: 0, source: 'write-down', confidence: null } } }) })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('priceservice')
+    expect(priceUsd).to.equal(0)
+  })
+
+  it('keeps a null or absent exact price as na', async () => {
+    const fetchMock = vi.fn(async (url: string) => url.includes('batchHistorical')
+      ? batchResponse({})
+      : { ok: true, json: async () => ({ coins: { [WETH_COIN]: { symbol: 'WETH', price: null } } }) })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('na')
+    expect(priceUsd).to.equal(0)
+  })
+
+  it('treats an implausible price as unavailable instead of storing it', async () => {
+    const fetchMock = vi.fn(async (url: string) => url.includes('batchHistorical')
+      ? batchResponse({})
+      : { ok: true, json: async () => ({ coins: { [WETH_COIN]: { symbol: 'alETH+ETH-f', price: 572712046375156060000, source: 'enso' } } }) })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const price = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+    const outputs = await processTvl(CHAIN_ID, VAULT, { outputLabel: 'tvl', blockTime: 1700000000n } as never)
+
+    expect(price.priceSource).to.equal('unavailable')
+    expect(price.priceUsd).to.equal(0)
+    expect(outputs[0].value).to.equal(null)
   })
 
   it('falls back to the exact endpoint when the batch call fails', async () => {
@@ -185,7 +248,7 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
     expect(batchCalls).to.have.lengthOf(2)
   })
 
-  it('returns na when both the batch and the exact endpoint have nothing — no enqueue', async () => {
+  it('returns na when both the batch and the exact endpoint have nothing', async () => {
     const fetchMock = vi.fn(async (url: string) => url.includes('batchHistorical')
       ? batchResponse({})
       : { ok: false, status: 404 })
@@ -196,7 +259,6 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
     expect(priceSource).to.equal('na')
     expect(priceUsd).to.equal(0)
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(mqAdd).not.toHaveBeenCalled()
   })
 
   it('emits a null tvl row when the service is unavailable', async () => {
@@ -232,43 +294,5 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=true)', () => {
 
     expect(price.priceSource).to.equal('na')
     expect(outputs).not.to.deep.equal([])
-  })
-})
-
-describe('fetchErc20PriceUsd (USE_PRICE_SERVICE=false)', () => {
-  const originalUsePriceService = process.env.USE_PRICE_SERVICE
-  const originalApiKey = process.env.PRICE_SERVICE_API_KEY
-
-  beforeEach(() => {
-    process.env.USE_PRICE_SERVICE = 'false'
-    process.env.PRICE_SERVICE_API_KEY = 'test-key'
-    mqAdd.mockReset()
-    query.mockReset().mockResolvedValue({ rows: [] })
-    blockTime.mockReset().mockResolvedValue(1700000000n)
-    some.mockReset().mockResolvedValue(false)
-  })
-
-  afterEach(() => {
-    if (originalUsePriceService === undefined) delete process.env.USE_PRICE_SERVICE
-    else process.env.USE_PRICE_SERVICE = originalUsePriceService
-    if (originalApiKey === undefined) delete process.env.PRICE_SERVICE_API_KEY
-    else process.env.PRICE_SERVICE_API_KEY = originalApiKey
-    vi.unstubAllGlobals()
-  })
-
-  it('reaches the price service through the exact endpoint, never the batch route', async () => {
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ coins: { [WETH_COIN]: { symbol: 'WETH', price: 3 } } })
-    }))
-    vi.stubGlobal('fetch', fetchMock)
-
-    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
-
-    expect(priceSource).to.equal('priceservice')
-    expect(priceUsd).to.equal(3)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(fetchMock.mock.calls[0][0]).toContain('/api/prices/historical/1700000000/')
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('batchHistorical'))).to.equal(false)
   })
 })

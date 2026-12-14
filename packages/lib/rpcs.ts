@@ -1,11 +1,28 @@
-import { chains } from 'lib'
-import { PublicClient, createPublicClient, http } from 'viem'
+import { chains } from './chains'
+import { PublicClient, createPublicClient } from 'viem'
+import { rpcHttp } from './rpc-observability'
 import { Chain } from 'viem/chains'
+import { boundedEnvInt } from './env'
+
+const DEFAULT_RPC_BATCH_SIZE = 0
+const MAX_RPC_BATCH_SIZE = 100
+const DEFAULT_RPC_BATCH_WAIT_MS = 0
+const MAX_RPC_BATCH_WAIT_MS = 100
+
+export function rpcBatchOptions(env: NodeJS.ProcessEnv = process.env) {
+  const batchSize = boundedEnvInt(env.RPC_BATCH_SIZE, DEFAULT_RPC_BATCH_SIZE, MAX_RPC_BATCH_SIZE)
+  return {
+    batchSize,
+    wait: batchSize === 0
+      ? DEFAULT_RPC_BATCH_WAIT_MS
+      : boundedEnvInt(env.RPC_BATCH_WAIT_MS, DEFAULT_RPC_BATCH_WAIT_MS, MAX_RPC_BATCH_WAIT_MS)
+  }
+}
 
 export interface RpcClients { [chaindId: number]: PublicClient }
 
 class pool {
-  private recycling: NodeJS.Timer | undefined
+  private recycling: ReturnType<typeof setInterval> | undefined
   private rpcs = {} as { [key: string]: {
     clients: PublicClient[],
     pointers: { next: number, recycle: number }
@@ -28,13 +45,12 @@ class pool {
   }
 
   private setupRpcs() {
+    const batch = rpcBatchOptions()
     for(const chain of chains) {
       for(const archive of [true, false]) {
         this.rpcs[this.key(chain, archive)] = {
           clients: Array(this.size).fill(createPublicClient({
-            chain, transport: http(this.http(chain, archive), {
-              batch: { batchSize: Number(process.env['RPC_BATCH_SIZE'] || 0) }
-            })
+            chain, transport: rpcHttp(this.http(chain, archive), { batch }, chain.id, archive)
           })),
           pointers: { next: 0, recycle: 0 }
         }
@@ -44,6 +60,7 @@ class pool {
 
   private startRecycling() {
     this.recycling = setInterval(async () => {
+      const batch = rpcBatchOptions()
       Object.keys(this.rpcs).forEach(key => {
         const { chainId, archive } = this.parseKey(key)
         const rpcsForKey = this.rpcs[key]
@@ -52,7 +69,7 @@ class pool {
         const to_recycle = clients[pointer]
         console.log('♻️ ', 'rpc', chainId, pointer)
         clients[pointer] = createPublicClient({
-          chain: to_recycle.chain, transport: http(this.http(to_recycle.chain as Chain, archive))
+          chain: to_recycle.chain, transport: rpcHttp(this.http(to_recycle.chain as Chain, archive), { batch }, chainId, archive)
         })
         rpcsForKey.pointers.recycle = (pointer + 1) % clients.length
       })
@@ -74,7 +91,7 @@ class pool {
     }
   }
 
-  next(chainId: number, archive = true) {
+  next(chainId: number, archive = true): PublicClient {
     const chain = chains.find(chain => chain.id === chainId)
     if(!chain) throw new Error(`!chain, ${chainId}`)
     const key = this.key(chain, archive)

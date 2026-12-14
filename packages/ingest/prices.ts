@@ -1,19 +1,8 @@
-import { mq } from 'lib'
 import { getBlockNumber, getBlockTime } from 'lib/blocks'
 import { cache } from 'lib/cache'
+import * as sentry from 'lib/sentry'
 import { Price, PriceSchema } from 'lib/types'
-import { getAddress, parseAbi } from 'viem'
-import { arbitrum, base, fantom, mainnet, optimism } from 'viem/chains'
-import db from './db'
-import { rpcs } from './rpcs'
-
-export const lens = {
-  [mainnet.id]: '0x83d95e0D5f402511dB06817Aff3f9eA88224B030' as `0x${string}`,
-  [optimism.id]: '0xB082d9f4734c535D9d80536F7E87a6f4F471bF65' as `0x${string}`,
-  [fantom.id]: '0x57AA88A0810dfe3f9b71a9b179Dd8bF5F956C46A' as `0x${string}`,
-  [base.id]: '0xE0F3D78DB7bC111996864A32d22AB0F59Ca5Fa86' as `0x${string}`,
-  [arbitrum.id]: '0x043518AB266485dC085a1DB095B8d9C2Fc78E9b9' as `0x${string}`
-}
+import { getAddress } from 'viem'
 
 const DAY_SECONDS = 86_400
 // v2: don't reuse entries a prior trial wrote under the old key.
@@ -21,22 +10,17 @@ const SERVICE_DAY_KEY_PREFIX = 'fetchErc20PriceUsd:service:v2:'
 const PAST_DAY_CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const PAST_DAY_NEGATIVE_CACHE_TTL_MS = 120_000
 const PAST_DAY_NEGATIVE_CACHE_MAX_TTL_MS = 6 * 60 * 60 * 1000
-const BLOCK_CACHE_TTL_MS = 30_000
 // lib/blocks pins the head block for 15m and the service refreshes today's row hourly, so a 30s
 // ttl re-fetched an unchanged value ~120x/h per token.
 const SERVICE_BLOCK_CACHE_TTL_MS = 15 * 60 * 1000
 const CLEAR_BATCH_SIZE = 100
+// No real asset prices above this per whole token; a larger value is a producer bug
+// (2026-11-04: Enso quoted 5.7e20 for a drained Curve LP and it landed in tvl).
+const PRICE_USD_MAX = 1e9
 
-/** When true, indexer reads prices from yearn-prices and skips the Postgres price table. */
-export function usePriceService(): boolean {
-  return (process.env.USE_PRICE_SERVICE || '').trim().toLowerCase() === 'true'
-}
-
-/** Fail closed when service mode lacks a key. Call from ingest startup. */
+/** Fail closed without a key. Call from ingest startup. */
 export function assertPriceSourceConfig(): void {
-  if (usePriceService() && !process.env.PRICE_SERVICE_API_KEY) {
-    throw new Error('USE_PRICE_SERVICE=true requires PRICE_SERVICE_API_KEY')
-  }
+  if (!process.env.PRICE_SERVICE_API_KEY?.trim()) throw new Error('PRICE_SERVICE_API_KEY is required')
 }
 
 /** UTC day start (unix seconds): floor(ts/86400)*86400 — cache key, not service day-end. */
@@ -48,29 +32,29 @@ export function isCurrentUtcDay(blockTime: bigint | number, nowSec = Math.floor(
   return utcDayStart(blockTime) === utcDayStart(nowSec)
 }
 
-export async function fetchErc20PriceUsd(chainId: number, token: `0x${string}`, blockNumber?: bigint, latest = false): Promise<{ priceUsd: number, priceSource: string }>{
+export async function fetchErc20PriceUsd(chainId: number, token: `0x${string}`, blockNumber?: bigint, latest = false, knownBlockTime?: bigint): Promise<{ priceUsd: number, priceSource: string }>{
   token = getAddress(token)
 
-  if (!blockNumber) {
+  if (blockNumber === undefined) {
     blockNumber = await getBlockNumber(chainId)
     latest = true
   }
   const blockCacheKey = `fetchErc20PriceUsd:${chainId}:${token}:${blockNumber}`
 
-  if (usePriceService() && !latest) {
-    const blockTime = await getBlockTime(chainId, blockNumber)
+  if (!latest) {
+    const blockTime = knownBlockTime ?? await getBlockTime(chainId, blockNumber)
     if (!isCurrentUtcDay(blockTime)) {
       const day = utcDayStart(blockTime)
       const key = `${SERVICE_DAY_KEY_PREFIX}${chainId}:${token}:${day}`
       const cached = await cache.get(key)
       if (isPriceServiceNegativeCacheMarker(cached)) return { priceUsd: 0, priceSource: cached.priceSource }
       const parsed = PriceSchema.safeParse(cached)
-      if (parsed.success) return parsed.data
-      const result = await cache.wrap(
+      if (parsed.success && !isImplausiblePrice(parsed.data.priceUsd)) return parsed.data
+      const result = await plausibleOrUnavailable(await cache.wrap(
         blockCacheKey,
-        async () => __fetchErc20PriceUsd(chainId, token, blockNumber!, latest, blockTime),
+        async () => __fetchErc20PriceUsd(chainId, token, blockNumber!, blockTime),
         blockCacheTtl()
-      )
+      ))
       // Only a day-granular service result is safe under a day key: a transient miss must
       // not stick tvl=0 for the whole day.
       if (result.priceSource === 'priceservice') await cache.set(key, result, PAST_DAY_CACHE_TTL_MS)
@@ -79,11 +63,17 @@ export async function fetchErc20PriceUsd(chainId: number, token: `0x${string}`, 
     }
   }
 
-  return cache.wrap(
+  return plausibleOrUnavailable(await cache.wrap(
     blockCacheKey,
-    async () => __fetchErc20PriceUsd(chainId, token, blockNumber!, latest),
+    async () => __fetchErc20PriceUsd(chainId, token, blockNumber!, knownBlockTime),
     blockCacheTtl()
-  )
+  ))
+}
+
+// A block-cache entry written before the cap existed must not be promoted into the day cache.
+function plausibleOrUnavailable(price: Price): Price {
+  if (price.priceSource !== 'priceservice' || !isImplausiblePrice(price.priceUsd)) return price
+  return { ...price, priceUsd: 0, priceSource: 'unavailable' }
 }
 
 // Backoff: first failure retries in 2m (transient outage), each repeat doubles the ttl up to 6h,
@@ -98,8 +88,8 @@ async function setNegativeDayCache(key: string, priceSource: string) {
 }
 
 // A replay must heal NULL days on its first run: an escalated negative marker (up to 6h)
-// would otherwise turn the replay into a silent no-op. Drops markers and attempt counters,
-// keeps cached prices.
+// would otherwise turn the replay into a silent no-op. Drops markers, attempt counters and
+// prices over the cap (cached before the cap existed), keeps plausible cached prices.
 export async function clearNegativePriceCache() {
   const keys = await cache.keys(`${SERVICE_DAY_KEY_PREFIX}*`)
   for (let i = 0; i < keys.length; i += CLEAR_BATCH_SIZE) {
@@ -107,86 +97,42 @@ export async function clearNegativePriceCache() {
     const attempts = batch.filter(key => key.endsWith(':attempts'))
     const markers = batch.filter(key => !key.endsWith(':attempts'))
     const cached = await Promise.all(markers.map(key => cache.get(key)))
-    const stale = markers.filter((_, index) => isPriceServiceNegativeCacheMarker(cached[index]))
+    const stale = markers.filter((_, index) => {
+      const value = cached[index]
+      if (isPriceServiceNegativeCacheMarker(value)) return true
+      const parsed = PriceSchema.safeParse(value)
+      return parsed.success && isImplausiblePrice(parsed.data.priceUsd)
+    })
     await Promise.all([...attempts, ...stale].map(key => cache.del(key)))
   }
 }
 
+function isImplausiblePrice(priceUsd: number) {
+  return priceUsd > PRICE_USD_MAX
+}
+
 // Misses keep the short negative ttl so a transient outage can't stick tvl=0 for 15 minutes.
 function blockCacheTtl() {
-  if (!usePriceService()) return BLOCK_CACHE_TTL_MS
   return (result: { priceSource: string }) => result.priceSource === 'priceservice'
     ? SERVICE_BLOCK_CACHE_TTL_MS
     : PAST_DAY_NEGATIVE_CACHE_TTL_MS
 }
 
-async function __fetchErc20PriceUsd(
-  chainId: number,
-  token: `0x${string}`,
-  blockNumber: bigint,
-  latest = false,
-  knownBlockTime?: bigint
-) {
-  // USE_PRICE_SERVICE=true: price service is the only source — no table read/write,
-  // no fallbacks. Unknown price when the service has nothing.
-  if (usePriceService()) {
-    const result = await fetchPriceServiceUsdResult(chainId, token, blockNumber, knownBlockTime)
-    if (result.type === 'price') return result.price
-    if (result.type === 'missing') return unknownPrice(chainId, token, blockNumber)
-    return unavailablePrice(chainId, token, blockNumber, knownBlockTime)
-  }
-  return __fetchErc20PriceUsdFromTable(chainId, token, blockNumber, latest)
+async function __fetchErc20PriceUsd(chainId: number, token: `0x${string}`, blockNumber: bigint, knownBlockTime?: bigint) {
+  const result = await fetchPriceServiceUsdResult(chainId, token, blockNumber, knownBlockTime)
+  if (result.type === 'price') return result.price
+  if (result.type === 'missing') return unknownPrice(chainId, token, blockNumber, knownBlockTime)
+  return unavailablePrice(chainId, token, blockNumber, knownBlockTime)
 }
 
-/** Legacy path: read/write the Postgres price table (USE_PRICE_SERVICE=false, default). */
-async function __fetchErc20PriceUsdFromTable(chainId: number, token: `0x${string}`, blockNumber: bigint, latest = false) {
-  let result: Price | undefined
-
-  if (latest) {
-    result = await fetchYDaemonPriceUsd(chainId, token, blockNumber)
-    if (result) {
-      await mq.add(mq.job.load.price, result)
-      return result
-    }
-  }
-
-  result = await fetchDbPriceUsd(chainId, token, blockNumber)
-  if (result) return result
-
-  result = await fetchLensPriceUsd(chainId, token, blockNumber)
-  if (result) {
-    await mq.add(mq.job.load.price, result)
-    return result
-  }
-
-  if (JSON.parse(process.env.YPRICE_ENABLED || 'false')) {
-    result = await fetchYPriceUsd(chainId, token, blockNumber)
-    if (result) {
-      await mq.add(mq.job.load.price, result)
-      return result
-    }
-  }
-
-  result = await fetchPriceServiceUsd(chainId, token, blockNumber)
-  if (result) {
-    await mq.add(mq.job.load.price, result)
-    return result
-  }
-
-  console.warn('🚨', 'no price', chainId, token, blockNumber)
-  const empty = await unknownPrice(chainId, token, blockNumber)
-  await mq.add(mq.job.load.price, empty)
-  return empty
-}
-
-async function unknownPrice(chainId: number, token: `0x${string}`, blockNumber: bigint): Promise<Price> {
+async function unknownPrice(chainId: number, token: `0x${string}`, blockNumber: bigint, knownBlockTime?: bigint): Promise<Price> {
   return {
     chainId,
     address: token,
     priceUsd: 0,
     priceSource: 'na',
     blockNumber,
-    blockTime: await getBlockTime(chainId, blockNumber)
+    blockTime: knownBlockTime ?? await getBlockTime(chainId, blockNumber)
   }
 }
 
@@ -226,15 +172,10 @@ function isPriceServiceNegativeCacheMarker(value: unknown): value is PriceServic
     && ['na', 'unavailable'].includes((value as PriceServiceNegativeCacheMarker).priceSource)
 }
 
-async function fetchPriceServiceUsd(chainId: number, token: `0x${string}`, blockNumber: bigint, knownBlockTime?: bigint): Promise<Price | undefined> {
-  const result = await fetchPriceServiceUsdResult(chainId, token, blockNumber, knownBlockTime)
-  return result.type === 'price' ? result.price : undefined
-}
-
 async function fetchPriceServiceUsdResult(chainId: number, token: `0x${string}`, blockNumber: bigint, knownBlockTime?: bigint): Promise<PriceServiceResult> {
-  // Warn only in service mode: in the legacy path a missing key or unmapped chain is normal.
   const warn = (reason: string, detail?: unknown) => {
-    if (usePriceService()) console.warn('🚨', 'price service miss', reason, chainId, token, blockNumber, detail ?? '')
+    console.warn('🚨', 'price service miss', reason, chainId, token, blockNumber, detail ?? '')
+    trackPriceServiceMiss(chainId, token)
   }
 
   if (!process.env.PRICE_SERVICE_API_KEY) { warn('no api key'); return { type: 'unavailable' } }
@@ -247,16 +188,9 @@ async function fetchPriceServiceUsdResult(chainId: number, token: `0x${string}`,
     const blockTime = knownBlockTime ?? await getBlockTime(chainId, blockNumber)
     const coinId = `${chainName}:${token.toLowerCase()}`
 
-    // Batching is service-mode only: the legacy path hits this as a rare last resort, where a
-    // flush window buys nothing and the kill switch should take the whole layer with it.
-    const batched = usePriceService()
-      ? await enqueuePriceServiceBatch(coinId, Number(blockTime))
-      : { found: false } as const
+    const batched = await enqueuePriceServiceBatch(coinId, Number(blockTime))
     if (batched.found) {
-      const priceUsd = batched.priceUsd
-      // A stored zero is an answer, not a gap: the exact endpoint would read the same row.
-      if (!priceUsd || !Number.isFinite(priceUsd)) { warn('empty coins'); return { type: 'missing' } }
-      return { type: 'price', price: PriceSchema.parse({ chainId, address: token, priceUsd, priceSource: 'priceservice', blockNumber, blockTime }) }
+      return servicePriceResult(batched, { chainId, token, blockNumber, blockTime, warn })
     }
 
     // batchHistorical reads the table only; the exact route also resolves upstream on a table miss.
@@ -287,15 +221,34 @@ async function fetchPriceServiceExactResult(request: {
     return response.status === 404 ? { type: 'missing' } : { type: 'unavailable' }
   }
 
-  const data = await response.json() as { coins: Record<string, { price: number }> }
-  const coinData = data.coins[coinId]
-  const priceUsd = coinData?.price
-  if (!priceUsd || !Number.isFinite(priceUsd)) { warn('empty coins'); return { type: 'missing' } }
+  const data = await response.json() as { coins: Record<string, { price: number, source?: string }> }
+  return servicePriceResult(data.coins[coinId] ?? {}, { chainId, token, blockNumber, blockTime, warn })
+}
 
+// A zero is a real valuation only when the service marks it as a write-down (drained LP);
+// the exact route resolves upstream on a table miss, so an unmarked zero is a failed quote
+// and stays a gap, like absent, null, NaN or negative. The source is not forwarded:
+// tvl.ts keys "price known" on priceSource === 'priceservice'.
+function servicePriceResult(quote: { price?: unknown, source?: unknown }, request: {
+  chainId: number
+  token: `0x${string}`
+  blockNumber: bigint
+  blockTime: bigint
+  warn: (reason: string, detail?: unknown) => void
+}): PriceServiceResult {
+  const { chainId, token, blockNumber, blockTime, warn } = request
+  const priceUsd = quote.price
+  if (typeof priceUsd !== 'number' || !Number.isFinite(priceUsd) || priceUsd < 0) { warn('no usable price', priceUsd); return { type: 'missing' } }
+  if (priceUsd === 0 && quote.source !== 'write-down') { warn('zero without write-down', quote.source); return { type: 'missing' } }
+  if (isImplausiblePrice(priceUsd)) {
+    warn('implausible price', priceUsd)
+    reportImplausiblePrice(chainId, token, priceUsd)
+    return { type: 'unavailable' }
+  }
   return { type: 'price', price: PriceSchema.parse({ chainId, address: token, priceUsd, priceSource: 'priceservice', blockNumber, blockTime }) }
 }
 
-type PriceServiceBatchOutcome = { found: true, priceUsd: number } | { found: false }
+type PriceServiceBatchOutcome = { found: true, price: number, source?: string } | { found: false }
 
 type PriceServiceBatchEntry = {
   coinId: string
@@ -349,139 +302,80 @@ async function sendPriceServiceBatch(entries: PriceServiceBatchEntry[]) {
     })
     if (!response.ok) throw new Error(`batchHistorical ${response.status} ${url}`)
 
-    const data = await response.json() as { coins?: Record<string, { prices?: { timestamp: number, price: number }[] }> }
+    const data = await response.json() as { coins?: Record<string, { prices?: { timestamp: number, price: number, source?: string }[] }> }
     // The service echoes the key it parsed, which checksums the address.
     const byCoin = new Map(Object.entries(data.coins ?? {}).map(([key, value]) => [key.toLowerCase(), value]))
 
     for (const entry of entries) {
       const day = utcDayStart(entry.timestamp)
       const hit = byCoin.get(entry.coinId)?.prices?.find(price => utcDayStart(price.timestamp) === day)
-      entry.resolve(hit ? { found: true, priceUsd: hit.price } : { found: false })
+      entry.resolve(hit ? { found: true, price: hit.price, source: hit.source } : { found: false })
     }
   } catch (error) {
     // Distinguish a broken batch route from a legitimate table miss, which resolves the same way.
     console.warn('🚨', 'price service batch failed', entries.length, error)
+    reportPriceServiceBatchFailure(entries.length, error)
     for (const entry of entries) entry.resolve({ found: false })
   }
 }
 
-async function fetchYPriceUsd(chainId: number, token: `0x${string}`, blockNumber: bigint) {
-  if (!process.env.YPRICE_API) return undefined
+const HOUR_MS = 60 * 60 * 1000
+const PRICE_MISS_ALERT_DISTINCT = Number(process.env.PRICE_MISS_ALERT_DISTINCT ?? 300)
+const priceMissWindows = new Map<number, { hour: number, tokens: Set<string>, reported: boolean }>()
+let batchFailureWindow = { hour: -1, count: 0, reported: false }
 
-  try {
-    const url = `${process.env.YPRICE_API}/get_price/${chainId}/${token}?block=${blockNumber}`
-    const result = await fetch(url, {
-      headers: {
-        'X-Signature': process.env.YPRICE_API_X_SIGNATURE || '',
-        'X-Signer': process.env.YPRICE_API_X_SIGNER || ''
-      }
+/** Aggregate misses per chain per UTC hour; alert once when distinct missed tokens spike. */
+export function trackPriceServiceMiss(chainId: number, token: string, now = Date.now()) {
+  const hour = Math.floor(now / HOUR_MS)
+  let window = priceMissWindows.get(chainId)
+  if (!window || window.hour !== hour) {
+    window = { hour, tokens: new Set(), reported: false }
+    priceMissWindows.set(chainId, window)
+  }
+  window.tokens.add(token.toLowerCase())
+  if (!window.reported && window.tokens.size >= PRICE_MISS_ALERT_DISTINCT) {
+    window.reported = true
+    sentry.captureMessage('PRICE_SERVICE_MISS_SPIKE', {
+      level: 'warning',
+      tags: { component: 'ingest', chainId: String(chainId) },
+      extra: { distinctTokens: window.tokens.size, hourStart: new Date(hour * HOUR_MS).toISOString() }
     })
-
-    const priceUsd = Number(await result.json())
-    if (priceUsd === 0) return undefined
-
-    return PriceSchema.parse({
-      chainId,
-      address: token,
-      priceUsd,
-      priceSource: 'lens',
-      blockNumber,
-      blockTime: await getBlockTime(chainId, blockNumber)
-    })
-
-  } catch {
-    console.warn('🚨', 'yprice failed', chainId, token, blockNumber)
-    return undefined
   }
 }
 
-async function fetchDbPriceUsd(chainId: number, token: `0x${string}`, blockNumber: bigint) {
-  const result = await db.query(
-    `SELECT
-      chain_id as "chainId",
-      address,
-      price_usd as "priceUsd",
-      price_source as "priceSource",
-      block_number as "blockNumber",
-      block_time as "blockTime"
-    FROM price WHERE chain_id = $1 AND address = $2 AND block_number = $3`,
-    [chainId, getAddress(token), blockNumber]
-  )
-  if (result.rows.length === 0) return undefined
-  return PriceSchema.parse(result.rows[0])
+/** Report batchHistorical failures at most once per UTC hour. */
+export function reportPriceServiceBatchFailure(entries: number, error: unknown, now = Date.now()) {
+  const hour = Math.floor(now / HOUR_MS)
+  if (batchFailureWindow.hour !== hour) batchFailureWindow = { hour, count: 0, reported: false }
+  batchFailureWindow.count += 1
+  if (batchFailureWindow.reported) return
+  batchFailureWindow.reported = true
+  const message = error instanceof Error ? error.message.split(' https://')[0] : String(error)
+  sentry.captureMessage('PRICE_SERVICE_BATCH_FAILED', {
+    level: 'error',
+    tags: { component: 'ingest' },
+    extra: { entries, error: message, hourStart: new Date(hour * HOUR_MS).toISOString() }
+  })
 }
 
-async function fetchLensPriceUsd(chainId: number, token: `0x${string}`, blockNumber: bigint) {
-  if (!(chainId in lens)) return undefined
+let implausibleWindow = { hour: -1, tokens: new Set<string>() }
 
-  try {
-    const priceUSDC = await rpcs.next(chainId, blockNumber).readContract({
-      address: lens[chainId as keyof typeof lens],
-      functionName: 'getPriceUsdcRecommended',
-      args: [token],
-      abi: parseAbi(['function getPriceUsdcRecommended(address tokenAddress) view returns (uint256)']),
-      blockNumber
-    }) as bigint
-
-    if (priceUSDC === 0n) return undefined
-
-    return PriceSchema.parse({
-      chainId,
-      address: token,
-      priceUsd: Number(priceUSDC * 10_000n / BigInt(10 ** 6)) / 10_000,
-      priceSource: 'lens',
-      blockNumber,
-      blockTime: await getBlockTime(chainId, blockNumber)
-    })
-
-  } catch (error) {
-    console.warn('🚨', 'lens price failed', error)
-    return undefined
-  }
+/** Report an implausible quote at most once per token per UTC hour. */
+export function reportImplausiblePrice(chainId: number, token: string, priceUsd: number, now = Date.now()) {
+  const hour = Math.floor(now / HOUR_MS)
+  if (implausibleWindow.hour !== hour) implausibleWindow = { hour, tokens: new Set() }
+  const key = `${chainId}:${token.toLowerCase()}`
+  if (implausibleWindow.tokens.has(key)) return
+  implausibleWindow.tokens.add(key)
+  sentry.captureMessage('PRICE_SERVICE_IMPLAUSIBLE_PRICE', {
+    level: 'error',
+    tags: { component: 'ingest', chainId: String(chainId), token },
+    extra: { priceUsd, hourStart: new Date(hour * HOUR_MS).toISOString() }
+  })
 }
 
-async function fetchAllYDaemonPrices() {
-  if (!process.env.YDAEMON_API) throw new Error('!YDAEMON_API')
-  return cache.wrap('fetchAllYDaemonPrices', async () => {
-    const url = `${process.env.YDAEMON_API}/prices/all?humanized=true`
-    const result = await fetch(url)
-    const json = await result.json()
-    return lowercaseAddresses(json)
-  }, 60_000)
-}
-
-type YDaemonPrices = {
-  [key: string]: {
-      [key: string]: number
-  }
-}
-
-function lowercaseAddresses(data: YDaemonPrices): YDaemonPrices {
-  const result: YDaemonPrices = {}
-  for (const outerKey in data) {
-    result[outerKey] = {}
-    for (const innerKey in data[outerKey]) {
-      result[outerKey][innerKey.toLowerCase()] = data[outerKey][innerKey]
-    }
-  }
-  return result
-}
-
-async function fetchYDaemonPriceUsd(chainId: number, token: `0x${string}`, blockNumber: bigint) {
-  try {
-    const prices = await fetchAllYDaemonPrices()
-    const price = prices[chainId.toString()]?.[token.toLowerCase()] || 0
-    if (isNaN(price)) return undefined
-    return PriceSchema.parse({
-      chainId,
-      address: token,
-      priceUsd: price,
-      priceSource: 'ydaemon',
-      blockNumber,
-      blockTime: await getBlockTime(chainId, blockNumber)
-    })
-  } catch (error) {
-    console.warn('🚨', 'ydaemon price failed', error)
-    return undefined
-  }
+export function resetPriceServiceAlertsForTest() {
+  priceMissWindows.clear()
+  implausibleWindow = { hour: -1, tokens: new Set() }
+  batchFailureWindow = { hour: -1, count: 0, reported: false }
 }

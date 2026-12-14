@@ -16,6 +16,7 @@ vi.mock('../envio', async importOriginal => ({
 
 import { EvmLogsExtractor } from './evmlogs'
 import { EnvioLagError } from '../envio'
+import { getDefaultStartBlockNumber } from 'lib/blocks'
 const address = '0x0000000000000000000000000000000000000002'
 const job = { abiPath: 'yearn/3/vault', chainId: 1, address, from: 1n, to: 9n }
 const signature = toEventSelector('event StrategyChanged(address indexed strategy, uint256 change_type)')
@@ -29,10 +30,18 @@ describe('Envio extraction coverage', () => {
     fetchEnvioLogs.mockResolvedValue([log])
     await new EvmLogsExtractor().extract(job)
     const rpcEvents = getLogs.mock.calls[0][0].events.map((event: never) => toEventSelector(event))
-    expect(rpcEvents).toContain(toEventSelector('event RoleSet(address indexed account, uint256 role)'))
+    expect(rpcEvents).toContain(toEventSelector('event RoleStatusChanged(uint256 indexed role, uint256 indexed status)'))
     expect(rpcEvents).not.toContain(signature)
     expect(rpcEvents).toContain(toEventSelector('event Deposit(address indexed sender, address indexed owner, uint256 assets, uint256 shares)'))
     expect(mqAdd.mock.calls[0][1].batch).toHaveLength(1)
+  })
+
+  it('keeps a chunk split at the default start block on RPC', async () => {
+    vi.mocked(getDefaultStartBlockNumber).mockResolvedValueOnce(5n)
+    await new EvmLogsExtractor().extract(job)
+    expect(covered).not.toHaveBeenCalled()
+    expect(fetchEnvioLogs).not.toHaveBeenCalled()
+    expect(getLogs.mock.calls.map(call => [call[0].fromBlock, call[0].toBlock])).toEqual([[1n, 4n], [5n, 9n]])
   })
 
   it('verifies an empty Envio result using the full requested RPC event set', async () => {

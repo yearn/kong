@@ -1,4 +1,6 @@
-This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+A Next.js App Router app built with [vinext](https://vinext.dev) (Vite) and served by the Cloudflare Worker in
+`worker/index.ts`. `cloudflare.config.ts` configures the Worker; `bun run build:cloudflare` writes the
+Build Output that `cf deploy --prebuilt` uploads.
 
 ## Getting Started
 
@@ -12,7 +14,7 @@ yarn dev
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3001](http://localhost:3001) with your browser to see the result.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
@@ -20,7 +22,7 @@ This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-opti
 
 ## MQ Dashboard (Dev Only)
 
-A queue dashboard is available at [http://localhost:3000/mq](http://localhost:3000/mq) for browsing BullMQ queues during development.
+A queue dashboard is available at [http://localhost:3001/mq](http://localhost:3001/mq) for browsing BullMQ queues during development.
 
 **Features:**
 - View all queue stats (waiting, active, completed, failed)
@@ -41,20 +43,72 @@ Only available when `NODE_ENV=development`.
 ## Cache refresh jobs
 
 The Redis REST caches are refreshed by routes under `app/api/cron/`, scheduled by
-`crons` in `vercel.json`. Every route requires `Authorization: Bearer $CRON_SECRET`
-(Vercel Cron sends this header automatically) and pushes an up/down heartbeat to the
-Uptime Kuma URL named in its route file.
+`CRON_JOBS` in `cron-triggers.ts`, which `cloudflare.config.ts` turns into the Worker's cron triggers. The
+worker's `scheduled()` handler calls each route in process with
+`Authorization: Bearer $CRON_SECRET`, and each route pushes an up/down heartbeat to the
+Uptime Kuma URL named in its route file. A Workers cron run gets 15 min of wall time.
 
-| Route | Schedule | maxDuration |
+| Route | Schedule | Vercel maxDuration (s) |
 |---|---|---|
 | `/api/cron/refresh-cache` | `*/30 * * * *` | 300 |
+| `/api/cron/tvl-refresh` | `*/30 * * * *` | 300 |
 | `/api/cron/timeseries-refresh` | `0 * * * *` | 300 |
 | `/api/cron/timeseries-refresh-historical` | `15 2 * * *` | 800 |
-| `/api/cron/reports-refresh` | manual only | 300 |
-| `/api/cron/reports-refresh-historical` | manual only | 800 |
+| `/api/cron/reports-refresh` | `45 * * * *` | 300 |
+| `/api/cron/reports-refresh-historical` | `10 3 * * *` | 800 |
 
-The historical timeseries rebuild is one full pass over every vault, scheduled daily
-and capped at 800s (`maxDuration`). Prod duration was not measured here.
+### Historical timeseries: append-only
+
+The historical timeseries job (`refresh-historical.ts`) runs daily, capped at 800s
+(`maxDuration`), and only appends. Each series is one Redis hash,
+`rest:timeseries:history:<label>:<chainId>:<address>`, with a `meta` field and one
+field per UTC month (`m:YYYY-MM`) of daily rows; it has no TTL. A run re-reads from
+Postgres only the days that can still change:
+
+- the last refresh day minus two complete UTC days onward, extended back to the day
+  after the last stored row if that is older (a stopped series, an unfinished backfill);
+- days before the first stored row;
+- interior days with no row (`meta.gaps`), which ingest's anti-join can fill late.
+
+Rows in those ranges are replaced, so corrected or now-null buckets disappear, and only
+month fields whose content changed are written. Older months are never read or
+rewritten. A series with no hash (new vault or label, lost key) is built in full once;
+a hash with no rows is re-read in full each run until rows appear. If the newest
+stored rows vanish (a replay or delete), that series is rebuilt in full. First builds
+stop starting after 600s and resume on the next run, so a cold cache fills over
+several runs rather than timing out.
+
+Old points that change outside those ranges (a replay, a backfill script, a corrected
+price) are not picked up automatically. Repair them by hand with the CLI; nothing
+schedules it:
+
+```bash
+bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts --since=2026-11-01                  # re-read every series from a date
+bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts --rebuild --chain=1 --label=tvl-c  # full rebuild, narrowed
+bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts --rebuild                           # full rebuild of everything
+```
+
+`--chain`, `--address` and `--label` narrow any run. `TIMESERIES_HISTORICAL_FULL_REFRESH=true`
+still means `--rebuild`, for the CLI only; the cron ignores it.
+
+The REST route reads the hash (`HGETALL`) and concatenates its months. Until a series
+has a hash it serves the legacy blob (`rest:timeseries:<label>:<chainId>:<address>`),
+and the first run of this job migrates each blob into a hash without re-reading its
+history from Postgres. Blobs are left in place for rollback;
+`refresh-historical.cli.ts --delete-legacy` deletes those of migrated series. Rows are
+served as `{time, component, value}`, the shape the legacy job's parse gave them.
+
+The job logs series appended, built, migrated, rebuilt and deferred, rows read from
+Postgres, bytes and month fields written, elapsed time, environment and deployment
+commit.
+
+Database connections identify API and refresh traffic as
+`kong:web:api:<VERCEL_ENV>` and `kong:web:cron:<VERCEL_ENV>`; without `VERCEL_ENV`, the
+suffix is `local`. `POSTGRES_APPLICATION_NAME` overrides the `kong:web` prefix.
+Ingestion uses `kong:ingest`. Cron and CLI logs identify the refresh job as well.
+Existing cumulative query statistics cannot distinguish historical callers that
+shared a database role and left `application_name` empty. These labels take effect
+when the updated processes start and open connections.
 
 The 800s routes need Fluid compute; without it the Pro ceiling is 300s and they are
 killed mid-run. `"fluid": true` in `vercel.json` keeps that in code, not in the dashboard.
@@ -73,6 +127,7 @@ bun packages/web/app/api/rest/timeseries/refresh.cli.ts
 bun packages/web/app/api/rest/timeseries/refresh-historical.cli.ts
 bun packages/web/app/api/rest/reports/refresh.cli.ts
 bun packages/web/app/api/rest/reports/refresh-historical.cli.ts
+bun packages/web/app/api/rest/tvl/refresh.cli.ts
 ```
 
 ### Required Vercel environment variables
@@ -96,8 +151,8 @@ Defaulted:
 Optional (job still runs and returns 200):
 
 - `UPTIME_KUMA_PUSH_URL_REFRESH_VAULTS`, `UPTIME_KUMA_PUSH_URL_TIMESERIES_REFRESH`,
-  `UPTIME_KUMA_PUSH_URL_TIMESERIES_HISTORICAL`, `UPTIME_KUMA_PUSH_URL_REPORTS_REFRESH`,
-  `UPTIME_KUMA_PUSH_URL_REPORTS_HISTORICAL` — a missing URL silently disables that job's heartbeat,
+  `UPTIME_KUMA_PUSH_URL_TIMESERIES_HISTORICAL`, `UPTIME_KUMA_PUSH_URL_TVL_REFRESH`,
+  `UPTIME_KUMA_PUSH_URL_REPORTS_REFRESH`, `UPTIME_KUMA_PUSH_URL_REPORTS_HISTORICAL` — a missing URL silently disables that job's heartbeat,
   so the monitor never alerts
 
 Cron jobs query through their own pool in `app/api/db/cron.ts` (`POSTGRES_CRON_POOL_MAX`,
@@ -123,3 +178,14 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
+
+### Aggregate TVL database tests
+
+The PostgreSQL integration suite uses a disposable TimescaleDB container and the
+repository's table definitions. With Docker available, run from `packages/web`:
+
+```bash
+RUN_DB_TESTS=1 bun run test app/api/rest/tvl/db.containers.spec.ts
+```
+
+These tests are opt-in; the normal web suite does not start Docker.

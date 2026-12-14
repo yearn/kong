@@ -1,9 +1,12 @@
-import { Queue, Worker } from 'bullmq'
+import { PRIORITY_LIMIT, Queue, Worker } from 'bullmq'
 import chains from './chains'
-import { captureException, countMetric, flush as flushSentry } from './sentry'
+import { captureException } from './sentry'
+import { countMetric, flush as flushMetrics } from './metrics'
 import { Job } from './types'
+import { withRpcCaller } from './rpc-observability'
 
 const MQ_INVENTORY = process.env.MQ_INVENTORY === 'true'
+const METRIC_CHAIN_IDS = new Set(chains.map(chain => String(chain.id)))
 
 export const q = {
   fanout: 'fanout',
@@ -24,7 +27,6 @@ export const job: { [queue: string]: { [job: string]: Job } } = {
     evmlog: { queue: 'extract', name: 'evmlog', bychain: true },
     snapshot: { queue: 'extract', name: 'snapshot', bychain: true },
     timeseries: { queue: 'extract', name: 'timeseries', bychain: true },
-    waveydb: { queue: 'extract', name: 'waveydb' },
     manuals: { queue: 'extract', name: 'manuals' },
     webhook: { queue: 'extract', name: 'webhook' }
   },
@@ -35,8 +37,7 @@ export const job: { [queue: string]: { [job: string]: Job } } = {
     monitor: { queue: 'load', name: 'monitor' },
     evmlog: { queue: 'load', name: 'evmlog' },
     snapshot: { queue: 'load', name: 'snapshot' },
-    thing: { queue: 'load', name: 'thing' },
-    price: { queue: 'load', name: 'price' }
+    thing: { queue: 'load', name: 'thing' }
   },
 
   probe: {
@@ -48,12 +49,25 @@ export const job: { [queue: string]: { [job: string]: Job } } = {
 // https://github.com/taskforcesh/bullmq/blob/a01bb0b0345509cde6c74843323de6b67729f310/docs/gitbook/guide/jobs/prioritized.md
 // no priority set = highest (default)
 // 1 = next highest
-// 2 ** 21 = lowest
+// 2 ** 21 - 1 = lowest (bullmq 5 rejects anything above PRIORITY_LIMIT)
 // adding prioritized jobs to a queue goes like O(log(n))
 // where n is the number of prioritized jobs in the queue
 // (ie, total jobs - non-prioritized jobs)
-export const LOWEST_PRIORITY = 2 ** 21
+export const LOWEST_PRIORITY = PRIORITY_LIMIT
 const DEFAULT_PRIORITY = 100
+
+export function mqMetricAttributes(job: Job, data: unknown): Record<string, string> {
+  const record = typeof data === 'object' && data !== null ? data as Record<string, unknown> : {}
+  const source = typeof record.source === 'object' && record.source !== null
+    ? record.source as Record<string, unknown>
+    : {}
+  const chainId = record.chainId ?? source.chainId
+  const chainIdLabel = chainId === undefined || chainId === null
+    ? 'none'
+    : METRIC_CHAIN_IDS.has(String(chainId)) ? String(chainId) : 'other'
+
+  return { queue: job.queue, jobName: job.name, chainId: chainIdLabel }
+}
 
 const bull = { connection: {
   host: process.env.REDIS_HOST || 'localhost',
@@ -62,6 +76,26 @@ const bull = { connection: {
   ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
   ...(process.env.REDIS_TLS === 'true' ? { tls: {} } : {})
 }}
+
+// Lock settings for workers. bullmq defaults (lockDuration 30s, stalledInterval 30s) are too tight
+// for ingest: jobs run long RPC/DB work at up to 50 concurrency per queue across many queues in one
+// process, so lock renewals (a timer on the same event loop) get starved. The lock expires, the
+// stalled checker moves the job back to wait, another worker re-runs it, and the original run then
+// fails with "Missing lock" / "Lock mismatch" on moveToFinished.
+function envInt(name: string, fallback: number) {
+  const value = Number(process.env[name])
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
+}
+
+export function workerLockOptions() {
+  const lockDuration = envInt('MQ_LOCK_DURATION_MS', 5 * 60 * 1000)
+  return {
+    lockDuration,
+    lockRenewTime: envInt('MQ_LOCK_RENEW_TIME_MS', Math.floor(lockDuration / 4)),
+    stalledInterval: envInt('MQ_STALLED_INTERVAL_MS', 60 * 1000),
+    maxStalledCount: envInt('MQ_MAX_STALLED_COUNT', 1)
+  }
+}
 
 const queues: { [key: string]: Queue } = {}
 
@@ -73,15 +107,7 @@ export function connect(queueName: string) {
 export async function add(job: Job, data: any, options?: any) {
   const queue = job.bychain ? `${job.queue}-${data.chainId}` : job.queue
   if (MQ_INVENTORY) {
-    countMetric('mq.job_added', 1, {
-      queue,
-      jobName: job.name,
-      address: String(data.address ?? data.source?.address ?? ''),
-      chainId: String(data.chainId ?? data.source?.chainId ?? ''),
-      fromBlock: String(data.from ?? data.fromBlock ?? ''),
-      toBlock: String(data.to ?? data.toBlock ?? ''),
-      abiPath: String(data.abiPath ?? data.abi?.abiPath ?? '')
-    })
+    countMetric('mq.job_added', 1, mqMetricAttributes(job, data))
   }
   if (!queues[queue]) { queues[queue] = connect(queue) }
   return await queues[queue].add(job.name, data, { priority: DEFAULT_PRIORITY, attempts: 1, ...options })
@@ -100,7 +126,7 @@ export function worker(queueName: string, handler: (job: any) => Promise<any>, c
   const queue = new Queue(queueName, bull)
   const worker = new Worker(queueName, async job => {
     try {
-      await handler(job)
+      await withRpcCaller(`${queueName.replace(/-\d+$/, '')}.${job.name}`, () => handler(job))
     } catch(error) {
       console.error('🤬', error)
       captureException(error, { tags: { component: 'mq.worker', queue: queueName } })
@@ -108,6 +134,7 @@ export function worker(queueName: string, handler: (job: any) => Promise<any>, c
     }
   }, {
     ...bull,
+    ...workerLockOptions(),
     concurrency,
     removeOnComplete: {
       count: (process.env.MQ_REMOVE_ON_COMPLETE_COUNT ?? 100) as number,
@@ -168,6 +195,10 @@ export function computeConcurrency(jobs: number, options: ConcurrencyOptions) {
 }
 
 export async function down() {
-  if (MQ_INVENTORY) await flushSentry(5000)
+  try {
+    await flushMetrics()
+  } catch (error) {
+    console.warn('metrics flush failed on shutdown', error)
+  }
   return Promise.all(Object.values(queues).map(async queue => queue.close()))
 }

@@ -1,4 +1,4 @@
-import { math } from '.'
+import * as math from './math'
 import { Stride } from './types'
 
 export function plan(from: bigint, to: bigint, travelled: Stride[] | undefined): Stride[] {
@@ -17,7 +17,7 @@ export function plan(from: bigint, to: bigint, travelled: Stride[] | undefined):
         result.push({ from: startFrom, to: stride.from - 1n })
       }
     }
-    startFrom = stride.to + 1n
+    startFrom = math.max(startFrom, stride.to + 1n)
   }
 
   if (startFrom <= to) {

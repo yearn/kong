@@ -4,10 +4,66 @@ import db, { toUpsertSql } from '../../../../../db'
 import * as dbModule from '../../../../../db'
 import { rpcs } from '../../../../../rpcs'
 import { getLatestApy, getLatestEstimatedApr, getLatestEstimatedAprV3 } from '../../../../../helpers/apy-apr'
-import { extractLenderStatuses, fetchApiVersion } from './hook'
+import { extractLenderStatuses, fetchApiVersion, processTradeFactory, routerTarget } from './hook'
+import * as things from '../../../../../things'
+import * as blocks from 'lib/blocks'
+import { mq } from 'lib'
 
 describe('abis/yearn/2/strategy/snapshot/hook', function() {
-  it('extracts lender statuses', async function() {
+  describe('trade handler discovery', function() {
+    const tradeFactory = '0x1000000000000000000000000000000000000001' as const
+    const snapshot = { vault: tradeFactory, want: tradeFactory, tradeFactory }
+
+    it('does not search creation history again once the handler is stored', async function() {
+      const exist = vi.spyOn(things, 'exist').mockImplementation(async (_chain, _address, label) => label === 'tradeHandler')
+      const estimate = vi.spyOn(blocks, 'estimateCreationBlock').mockResolvedValue({ chainId: 1, number: 10n, timestamp: 100n })
+      const add = vi.spyOn(mq, 'add').mockResolvedValue({} as Awaited<ReturnType<typeof mq.add>>)
+      try {
+        await processTradeFactory(1, snapshot)
+        expect(exist.mock.calls).to.deep.equal([[1, tradeFactory, 'tradeHandler']])
+        expect(estimate.mock.calls).to.have.length(0)
+        expect(add.mock.calls).to.have.length(0)
+      } finally {
+        exist.mockRestore()
+        estimate.mockRestore()
+        add.mockRestore()
+      }
+    })
+
+    it('still discovers and queues an unknown handler', async function() {
+      const exist = vi.spyOn(things, 'exist').mockResolvedValue(false)
+      const estimate = vi.spyOn(blocks, 'estimateCreationBlock').mockResolvedValue({ chainId: 1, number: 10n, timestamp: 100n })
+      const add = vi.spyOn(mq, 'add').mockResolvedValue({} as Awaited<ReturnType<typeof mq.add>>)
+      try {
+        await processTradeFactory(1, snapshot)
+        expect(estimate.mock.calls).to.deep.equal([[1, tradeFactory]])
+        expect(add.mock.calls).to.have.length(1)
+        expect(add.mock.calls[0][1]).to.deep.include({ chainId: 1, address: tradeFactory, label: 'tradeHandler' })
+        expect(add.mock.calls[0][1].defaults).to.deep.equal({ inceptBlock: 10n, inceptTime: 100n })
+      } finally {
+        exist.mockRestore()
+        estimate.mockRestore()
+        add.mockRestore()
+      }
+    })
+  })
+
+  describe('routerTarget', function() {
+    const vault = '0xa354F35829Ae975e850e23e9615b11Da1B3dC4DE' as const
+    const want = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' as const
+    const yVault = '0xBe53A109B494E5c9f97b9Cd39Fe969BE68BF6204' as const
+
+    it('targets the router destination vault', function() {
+      expect(routerTarget(1, { vault, want, yVault })).to.deep.equal({ chainId: 1, address: yVault })
+    })
+
+    it('targets nothing for non-router strategies', function() {
+      expect(routerTarget(1, { vault, want })).to.equal(null)
+      expect(routerTarget(1, { vault, want, yVault: '0x0000000000000000000000000000000000000000' })).to.equal(null)
+    })
+  })
+
+  it.skipIf(!process.env.HTTP_ARCHIVE_1)('extracts lender statuses', async function() {
     const statuses = await extractLenderStatuses(mainnet.id, '0x2216E44fA633ABd2540dB72Ad34b42C7F1557cd4', 18530014n)
     expect(statuses).to.be.an('array')
     expect(statuses).to.have.length(2)
@@ -19,7 +75,7 @@ describe('abis/yearn/2/strategy/snapshot/hook', function() {
     })
   })
 
-  it('extracts no lender statuses', async function() {
+  it.skipIf(!process.env.HTTP_ARCHIVE_1)('extracts no lender statuses', async function() {
     const statuses = await extractLenderStatuses(mainnet.id, '0x120FA5738751b275aed7F7b46B98beB38679e093', 18530014n)
     expect(statuses).to.be.an('array')
     expect(statuses).to.have.length(0)

@@ -28,12 +28,12 @@ import { clearNegativePriceCache, fetchErc20PriceUsd } from './prices'
 
 const WETH = '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2' as const
 const WETH_COIN = 'polygon:0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2'
-const CHAIN_ID = 137 // polygon — not in the on-chain `lens` map
+const CHAIN_ID = 137
 
 const endOfDay = (timestamp: number) => Math.floor(timestamp / 86400) * 86400 + 86399
 
 // Mirrors batchHistorical: echoes the requested keys, answers at end-of-day.
-function batchHit(price: number) {
+function batchHit(price: number, source?: string) {
   return vi.fn(async (url: string) => {
     const coins = JSON.parse(decodeURIComponent(new URL(url).searchParams.get('coins')!)) as Record<string, number[]>
     return {
@@ -41,7 +41,7 @@ function batchHit(price: number) {
       json: async () => ({
         coins: Object.fromEntries(Object.entries(coins).map(([coinId, timestamps]) => [
           coinId,
-          { symbol: 'TOKEN', prices: timestamps.map(timestamp => ({ timestamp: endOfDay(timestamp), price })) }
+          { symbol: 'TOKEN', prices: timestamps.map(timestamp => ({ timestamp: endOfDay(timestamp), price, source })) }
         ]))
       })
     }
@@ -56,15 +56,11 @@ function batchMissThenExact(exact: { ok: boolean, status?: number, price?: numbe
       : { ok: false, status: exact.status })
 }
 
-describe('fetchErc20PriceUsd (USE_PRICE_SERVICE, past-day path)', () => {
-  const originalUsePriceService = process.env.USE_PRICE_SERVICE
+describe('fetchErc20PriceUsd (past-day path)', () => {
   const originalApiKey = process.env.PRICE_SERVICE_API_KEY
-  const originalYpriceEnabled = process.env.YPRICE_ENABLED
 
   beforeEach(() => {
-    process.env.USE_PRICE_SERVICE = 'true'
     process.env.PRICE_SERVICE_API_KEY = 'test-key'
-    delete process.env.YPRICE_ENABLED
 
     cacheGet.mockReset().mockResolvedValue(undefined)
     cacheSet.mockReset()
@@ -76,12 +72,8 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE, past-day path)', () => {
   })
 
   afterEach(() => {
-    if (originalUsePriceService === undefined) delete process.env.USE_PRICE_SERVICE
-    else process.env.USE_PRICE_SERVICE = originalUsePriceService
     if (originalApiKey === undefined) delete process.env.PRICE_SERVICE_API_KEY
     else process.env.PRICE_SERVICE_API_KEY = originalApiKey
-    if (originalYpriceEnabled === undefined) delete process.env.YPRICE_ENABLED
-    else process.env.YPRICE_ENABLED = originalYpriceEnabled
 
     vi.unstubAllGlobals()
   })
@@ -130,16 +122,29 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE, past-day path)', () => {
     expect(attemptsTtl).to.equal(24 * 60 * 60 * 1000)
   })
 
-  it('does not promote a literal zero price into the day cache', async () => {
-    vi.stubGlobal('fetch', batchHit(0))
+  it('caches a zero write-down under the day key like any hit', async () => {
+    vi.stubGlobal('fetch', batchHit(0, 'write-down'))
 
     const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
 
-    expect(priceSource).to.equal('na')
+    expect(priceSource).to.equal('priceservice')
     expect(priceUsd).to.equal(0)
-    expect(cacheSet).toHaveBeenCalledTimes(2)
+    expect(cacheSet).toHaveBeenCalledTimes(1)
+    const [key, value, ttl] = cacheSet.mock.calls[0]
+    expect(key).toContain(':service:')
+    expect(value).to.include({ priceUsd: 0, priceSource: 'priceservice' })
+    expect(ttl).to.equal(24 * 60 * 60 * 1000)
+  })
+
+  it('caches an implausible price as a short-lived unavailable marker', async () => {
+    vi.stubGlobal('fetch', batchHit(572712046375156060000))
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('unavailable')
+    expect(priceUsd).to.equal(0)
     const [, marker, ttl] = cacheSet.mock.calls[0]
-    expect(marker).to.deep.equal({ type: 'price-service-negative', priceSource: 'na' })
+    expect(marker).to.deep.equal({ type: 'price-service-negative', priceSource: 'unavailable' })
     expect(ttl).to.equal(120_000)
   })
 
@@ -179,11 +184,41 @@ describe('fetchErc20PriceUsd (USE_PRICE_SERVICE, past-day path)', () => {
     expect(markerTtls.at(-1)).to.equal(6 * 60 * 60 * 1000)
   })
 
-  it('clears negative markers and attempt counters, keeps cached prices', async () => {
+  it('ignores a cached implausible price and refetches', async () => {
+    const fetchMock = batchHit(2)
+    vi.stubGlobal('fetch', fetchMock)
+    cacheGet.mockResolvedValue({
+      chainId: CHAIN_ID, address: WETH, priceUsd: 572712046375156060000, priceSource: 'priceservice', blockNumber: 1n, blockTime: 1700000000n
+    })
+
+    const { priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceUsd).to.equal(2)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not promote a poisoned block-cache entry into the day cache', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    wrapStore.set(`fetchErc20PriceUsd:${CHAIN_ID}:${WETH}:1`, {
+      chainId: CHAIN_ID, address: WETH, priceUsd: 572712046375156060000, priceSource: 'priceservice', blockNumber: 1n, blockTime: 1700000000n
+    })
+
+    const { priceSource, priceUsd } = await fetchErc20PriceUsd(CHAIN_ID, WETH, 1n)
+
+    expect(priceSource).to.equal('unavailable')
+    expect(priceUsd).to.equal(0)
+    expect(fetchMock).not.toHaveBeenCalled()
+    const [, marker] = cacheSet.mock.calls[0]
+    expect(marker).to.deep.equal({ type: 'price-service-negative', priceSource: 'unavailable' })
+  })
+
+  it('clears negative markers, attempt counters and implausible prices, keeps cached prices', async () => {
     const prefix = 'fetchErc20PriceUsd:service:v2:137:'
     const store = new Map<string, unknown>([
       [`${prefix}${WETH}:1699920000`, { type: 'price-service-negative', priceSource: 'unavailable' }],
       [`${prefix}${WETH}:1699920000:attempts`, 5],
+      [`${prefix}${WETH}:1699747200`, { chainId: CHAIN_ID, address: WETH, priceUsd: 572712046375156060000, priceSource: 'priceservice', blockNumber: 1n, blockTime: 1699747200n }],
       [`${prefix}${WETH}:1699833600`, { chainId: CHAIN_ID, address: WETH, priceUsd: 2, priceSource: 'priceservice', blockNumber: 1n, blockTime: 1699833600n }]
     ])
     cacheKeys.mockResolvedValue([...store.keys()])

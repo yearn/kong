@@ -4,9 +4,11 @@ import { beforeEach, describe, it, vi } from 'vitest'
 const get = vi.fn()
 const lastRefreshHeaders = vi.fn()
 
+// No append-only hash stored: the route serves the legacy blob read through Keyv.
 vi.mock('@/app/api/rest/cache', () => ({
   getKeyvClient: () => ({ get }),
   lastRefreshHeaders,
+  cacheClient: async () => ({ hGetAll: async () => ({}) }),
 }))
 
 async function callResponse(components?: string) {

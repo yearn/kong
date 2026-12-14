@@ -43,14 +43,17 @@ export async function GET(
     )
   }
 
-  // Merge: dedupe by txHash+logIndex, latest wins, keep DESC order, cap at 1000
+  // Merge: dedupe by txHash+logIndex, latest wins, newest first, cap at 1000.
+  // Sort because a vault with no recent reports keeps an old latest entry.
   const latestTxKeys = new Set(
     (latest || []).map((r) => `${r.transactionHash}:${r.logIndex}`)
   )
   const merged = [
     ...(latest || []),
     ...(historical || []).filter((r) => !latestTxKeys.has(`${r.transactionHash}:${r.logIndex}`)),
-  ].slice(0, 1000)
+  ]
+    .sort((a, b) => Number(b.blockTime) - Number(a.blockTime) || b.logIndex - a.logIndex)
+    .slice(0, 1000)
 
   return NextResponse.json(merged, {
     headers: {

@@ -20,7 +20,8 @@ const borkedVaults = [
 const SnapshotSchema = z.object({
   vault: zhexstring,
   want: zhexstring,
-  tradeFactory: zhexstring.optional()
+  tradeFactory: zhexstring.optional(),
+  yVault: zhexstring.optional()
 })
 
 export type Snapshot = z.infer<typeof SnapshotSchema>
@@ -56,12 +57,19 @@ export default async function process(chainId: number, address: `0x${string}`, d
   const vaultMeta = await getVaultMeta(chainId, address)
   const meta = vaultMeta ?? await getStrategyMeta(chainId, address)
   const estimated = await getLatestEstimatedApr(chainId, address)
-  return { totalDebt, totalDebtUsd, lenderStatuses, lastReportDetail, claims, meta, performance: { estimated, oracle: undefined, historical: undefined } }
+  const aggregateTvlTarget = routerTarget(chainId, snapshot)
+  return { totalDebt, totalDebtUsd, lenderStatuses, lastReportDetail, claims, meta, aggregateTvlTarget, performance: { estimated, oracle: undefined, historical: undefined } }
 }
 
-async function processTradeFactory(chainId: number, snapshot: Snapshot) {
+export function routerTarget(chainId: number, snapshot: Snapshot) {
+  if (!snapshot.yVault || snapshot.yVault === zeroAddress) return null
+  return { chainId, address: snapshot.yVault }
+}
+
+export async function processTradeFactory(chainId: number, snapshot: Snapshot) {
   if (!snapshot.tradeFactory || snapshot.tradeFactory === zeroAddress) return
-  if (await things.exist(chainId, snapshot.tradeFactory, 'tradeFactory')) return
+  // Discovery persists this contract under the ABI's tradeHandler label.
+  if (await things.exist(chainId, snapshot.tradeFactory, 'tradeHandler')) return
 
   const block = await estimateCreationBlock(chainId, snapshot.tradeFactory)
   const inceptBlock = block.number

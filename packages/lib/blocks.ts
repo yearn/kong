@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { cache } from './cache'
 import { rpcs } from './rpcs'
-import { dates } from '.'
+import * as dates from './dates'
 
 export const BlockSchema = z.object({
   chainId: z.number(),
@@ -28,6 +28,8 @@ export async function getBlockTime(chainId: number, blockNumber?: bigint): Promi
 // blocks for hours, then never again. Only {number,timestamp} is cached.
 const HEAD_BLOCK_TTL = 15 * 60 * 1000
 const HISTORICAL_BLOCK_TTL = 24 * 60 * 60 * 1000
+const HEIGHT_ESTIMATE_TTL = 10 * 1000
+const HISTORICAL_HEIGHT_AGE = 24n * 60n * 60n
 
 export async function getBlock(chainId: number, blockNumber?: bigint): Promise<Block> {
   const ttl = blockNumber === undefined ? HEAD_BLOCK_TTL : HISTORICAL_BLOCK_TTL
@@ -58,31 +60,98 @@ export async function getDefaultStartBlockNumber(chainId: number): Promise<bigin
   return BigInt(await result)
 }
 
+export type HeightEstimate = { height: bigint, historical: boolean }
+
 export async function estimateHeight(chainId: number, timestamp: bigint): Promise<bigint> {
-  const result = cache.wrap(`estimateHeight:${chainId}:${timestamp}`, async () => {
-    return BigInt(await __estimateHeight(chainId, timestamp))
-  }, 10_000)
-  return BigInt(await result)
+  return (await estimateHeightWithAge(chainId, timestamp)).height
+}
+
+/** Return the cached height and the age/finality classification from its search. */
+export async function estimateHeightWithAge(chainId: number, timestamp: bigint): Promise<HeightEstimate> {
+  // The v2 key stores metadata so historical results can use a longer TTL while
+  // moving-head clamps remain short-lived. The versioned key avoids reusing the
+  // previous scalar cache value with a different shape.
+  const result = cache.wrap(`estimateHeight:v2:${chainId}:${timestamp}`, async () => {
+    const estimate = await estimateHeightManual(chainId, timestamp)
+    return { height: estimate.height.toString(), historical: estimate.historical }
+  }, value => value.historical ? HISTORICAL_BLOCK_TTL : HEIGHT_ESTIMATE_TTL)
+  const estimate = await result
+  return { height: BigInt(estimate.height), historical: estimate.historical }
+}
+
+/**
+ * Resolve the latest block whose timestamp is at or before a time boundary.
+ * `estimateHeight` intentionally keeps its first-at-or-after semantics for
+ * callers resolving arbitrary event timestamps; daily historical observations
+ * use this helper so a sparse block at midnight cannot move the sample into
+ * the next series day. Returns undefined when the requested time predates the
+ * first eligible block on the chain.
+ */
+export async function estimateHeightAtOrBefore(chainId: number, timestamp: bigint): Promise<bigint | undefined> {
+  // Timestamps are integer seconds, so the first block at/after the next second
+  // is the first block strictly after this boundary. estimateHeight/getBlock
+  // share caches, meaning the adjacent-header lookup is normally already warm.
+  const afterHeight = await estimateHeight(chainId, timestamp + 1n)
+  const after = await getBlock(chainId, afterHeight)
+
+  // A stale chain head may be older than the requested timestamp. It is still
+  // the latest available observation at or before the boundary.
+  if (after.timestamp <= timestamp) return afterHeight
+
+  const firstEligible = FIRST_BLOCK[chainId] ?? 1n
+  if (afterHeight <= firstEligible) return undefined
+
+  const candidate = afterHeight - 1n
+  const before = await getBlock(chainId, candidate)
+  if (before.timestamp <= timestamp) return candidate
+
+  // A head can contain multiple blocks with the same timestamp as the first
+  // block strictly after the boundary. The normal first-after search clamps
+  // at the head in that case, so find the upper bound with a binary search.
+  const first = await getBlock(chainId, firstEligible)
+  if (first.timestamp > timestamp) return undefined
+
+  let low = firstEligible
+  let high = candidate
+  while (high - low > 1n) {
+    const middle = low + (high - low) / 2n
+    const block = await getBlock(chainId, middle)
+    if (block.timestamp <= timestamp) low = middle
+    else high = middle
+  }
+  return low
 }
 
 export async function __estimateHeight(chainId: number, timestamp: bigint) {
-  return await estimateHeightManual(chainId, timestamp)
+  return (await estimateHeightManual(chainId, timestamp)).height
 }
 
 // interpolation search over (near-linear, monotonic) block timestamps: picks each probe
 // by linear time->block estimate instead of the midpoint, converging in ~O(log log n)
 // getBlock calls (~4) vs binary search's ~24. each getBlock is cached, so this collapses
 // the dominant RPC cost of timestamp->block resolution.
-async function estimateHeightManual(chainId: number, timestamp: bigint) {
+const FIRST_BLOCK: Record<number, bigint> = { 10: 105235063n }
+
+async function estimateHeightManual(chainId: number, timestamp: bigint): Promise<HeightEstimate> {
   const top = await getBlock(chainId)
   let hi = top.number, hiTime = top.timestamp
-  if (timestamp >= hiTime) return hi
+  // A timestamp at or after the observed head is a clamp. Its answer must
+  // refresh frequently while the chain advances, even when wall-clock time
+  // makes the requested timestamp look old (for example on a stalled chain).
+  if (timestamp >= hiTime) return { height: hi, historical: false }
+  const targetIsHistorical = timestamp <= hiTime - HISTORICAL_HEIGHT_AGE
 
-  let lo = 1n, loTime = (await getBlock(chainId, lo)).timestamp
-  if (timestamp <= loTime) return lo
+  let lo = FIRST_BLOCK[chainId] ?? 1n
+  let loTime: bigint | undefined = await getBlockTime(chainId, lo).catch(() => undefined)
+  if (loTime !== undefined && timestamp <= loTime) {
+    return {
+      height: lo,
+      historical: targetIsHistorical && loTime <= top.timestamp - HISTORICAL_HEIGHT_AGE
+    }
+  }
 
   while (hi - lo > 1n) {
-    let probe = hiTime > loTime
+    let probe = loTime !== undefined && hiTime > loTime
       ? lo + ((hi - lo) * (timestamp - loTime)) / (hiTime - loTime)
       : (lo + hi) / 2n
     if (probe <= lo) probe = lo + 1n
@@ -92,13 +161,19 @@ async function estimateHeightManual(chainId: number, timestamp: bigint) {
     else { hi = probe; hiTime = block.timestamp }
   }
 
-  return hi
+  // A sparse or stalled chain can have an old target timestamp but resolve to
+  // a block near the observed head. Only retain the long TTL when the resolved
+  // block itself is at least a day behind that head.
+  return {
+    height: hi,
+    historical: targetIsHistorical && hiTime <= top.timestamp - HISTORICAL_HEIGHT_AGE
+  }
 }
 
 export async function estimateCreationBlock(chainId: number, contract: `0x${string}`): Promise<Block> {
-  const result = cache.wrap(`estimateCreationBlock:${chainId}:${contract}`, async () => {
+  const result = cache.wrap(`estimateCreationBlock:${chainId}:${contract.toLowerCase()}`, async () => {
     return await __estimateCreationBlock(chainId, contract)
-  }, 10_000)
+  }, HEIGHT_ESTIMATE_TTL)
   return BlockSchema.parse(await result)
 }
 

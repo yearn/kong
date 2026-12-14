@@ -1,0 +1,10 @@
+{
+  "ingest": [],
+  "lib": [
+    "vitest.setup.ts|TS2345|Argument of type '\"testcontainers\"' is not assignable to parameter of type 'never'."
+  ],
+  "web": [
+    "app/api/rest/cache.spec.ts|TS2345|Argument of type 'string' is not assignable to parameter of type 'StoredDataRaw<unknown>[]'.",
+    "app/api/rest/cache.spec.ts|TS2345|Argument of type 'undefined' is not assignable to parameter of type 'StoredDataRaw<unknown>[]'."
+  ]
+}

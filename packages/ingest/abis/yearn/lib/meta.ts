@@ -14,6 +14,15 @@ export async function getVaultMeta(chainId: number, address: `0x${string}`) {
   }
 }
 
+export async function getVaultMetas(chainId: number): Promise<Metas<VaultMeta>> {
+  try {
+    return await getMetas<VaultMeta>(VaultMetaSchema, chainId, 'vaults')
+  } catch {
+    console.log('🤬', '!metas', chainId)
+    return {}
+  }
+}
+
 export async function getStrategyMeta(chainId: number, address: `0x${string}`) {
   try {
     return (await getMetas<StrategyMeta>(StrategyMetaSchema, chainId, 'strategies'))[getAddress(address)]

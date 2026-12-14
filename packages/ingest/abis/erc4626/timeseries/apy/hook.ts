@@ -1,11 +1,11 @@
 import { Data } from '../../../../extract/timeseries'
 import { Output, OutputSchema, Thing, ThingSchema } from 'lib/types'
 import { first } from '../../../../db'
-import { estimateHeight, getBlock } from 'lib/blocks'
+import { estimateHeightWithAge, getBlock } from 'lib/blocks'
 import { math, multicall3 } from 'lib'
 import { mainnet } from 'viem/chains'
-import { rpcs } from '../../../../rpcs'
-import { ppsReadParameters } from '../../lib'
+import { resolveTimeseriesBlock } from '../../../../helpers/timeseries-block'
+import { ppsReadParameters, readPpsWithParameters } from '../../lib'
 import { APYSchema } from '../../../yearn/lib/apy'
 
 export const outputLabel = 'apy-bwd-delta-pps'
@@ -13,12 +13,8 @@ export const outputLabel = 'apy-bwd-delta-pps'
 export default async function process(chainId: number, address: `0x${string}`, data: Data): Promise<Output[]> {
   console.info('🧮', data.outputLabel, chainId, address, (new Date(Number(data.blockTime) * 1000)).toDateString())
 
-  let blockNumber: bigint = 0n
-  if(data.blockTime >= BigInt(Math.floor(new Date().getTime() / 1000))) {
-    blockNumber = (await getBlock(chainId)).number
-  } else {
-    blockNumber = await estimateHeight(chainId, data.blockTime)
-  }
+  const blockNumber = await resolveTimeseriesBlock(chainId, data)
+  if (blockNumber === undefined) return []
 
   if(!multicall3.supportsBlock(chainId, blockNumber)) {
     console.warn('🚨', 'block not supported', chainId, blockNumber)
@@ -111,35 +107,48 @@ export async function _compute(vault: Thing, blockNumber: bigint) {
     blockTime: block.timestamp,
   })
 
+  const inceptionTime = vault.defaults.inceptTime !== undefined
+    ? BigInt(vault.defaults.inceptTime)
+    : (await getBlock(chainId, result.inceptionBlockNumber)).timestamp
   const ppsParameters = await ppsReadParameters(chainId, address, vault.defaults.decimals)
 
   const day = 24n * 60n * 60n
-  result.weeklyBlockNumber = await estimateHeight(chainId, block.timestamp - 7n * day)
-  result.monthlyBlockNumber = await estimateHeight(chainId, block.timestamp - 30n * day)
+  const weeklyTime = block.timestamp - 7n * day
+  const monthlyTime = block.timestamp - 30n * day
+  const [weeklyEstimate, monthlyEstimate] = await Promise.all([
+    estimateHeightWithAge(chainId, weeklyTime),
+    estimateHeightWithAge(chainId, monthlyTime)
+  ])
+  result.weeklyBlockNumber = weeklyEstimate.height
+  result.monthlyBlockNumber = monthlyEstimate.height
 
-  result.pricePerShare = await rpcs.next(chainId, blockNumber).readContract({...ppsParameters, blockNumber}) as bigint
-  result.inceptionPricePerShare = await rpcs.next(chainId, result.inceptionBlockNumber).readContract({...ppsParameters, blockNumber: result.inceptionBlockNumber}) as bigint
+  result.pricePerShare = await readPpsWithParameters(chainId, address, blockNumber, ppsParameters,
+    { blockTime: block.timestamp })
+  result.inceptionPricePerShare = await readPpsWithParameters(chainId, address, result.inceptionBlockNumber,
+    ppsParameters, { blockTime: inceptionTime })
 
   if (result.pricePerShare === result.inceptionPricePerShare) return result
 
-  result.weeklyPricePerShare = result.weeklyBlockNumber < result.inceptionBlockNumber ? undefined : await rpcs.next(chainId, result.weeklyBlockNumber).readContract({...ppsParameters, blockNumber: result.weeklyBlockNumber}) as bigint
-  result.monthlyPricePerShare = result.monthlyBlockNumber < result.inceptionBlockNumber ? undefined : await rpcs.next(chainId, result.monthlyBlockNumber).readContract({...ppsParameters, blockNumber: result.monthlyBlockNumber}) as bigint
-
-  const blocksPerDay = (blockNumber - result.weeklyBlockNumber) / 7n
+  result.weeklyPricePerShare = result.weeklyBlockNumber < result.inceptionBlockNumber ? undefined :
+    await readPpsWithParameters(chainId, address, result.weeklyBlockNumber, ppsParameters,
+      { isHistorical: weeklyEstimate.historical })
+  result.monthlyPricePerShare = result.monthlyBlockNumber < result.inceptionBlockNumber ? undefined :
+    await readPpsWithParameters(chainId, address, result.monthlyBlockNumber, ppsParameters,
+      { isHistorical: monthlyEstimate.historical })
 
   result.weeklyNet = result.weeklyPricePerShare === undefined ? undefined : compoundAndAnnualizeDelta(
-    { block: result.weeklyBlockNumber, pps: result.weeklyPricePerShare },
-    { block: blockNumber, pps: result.pricePerShare }, blocksPerDay
+    { time: weeklyTime, pps: result.weeklyPricePerShare },
+    { time: block.timestamp, pps: result.pricePerShare }
   )
 
   result.monthlyNet = result.monthlyPricePerShare === undefined ? undefined : compoundAndAnnualizeDelta(
-    { block: result.monthlyBlockNumber, pps: result.monthlyPricePerShare },
-    { block: blockNumber, pps: result.pricePerShare }, blocksPerDay
+    { time: monthlyTime, pps: result.monthlyPricePerShare },
+    { time: block.timestamp, pps: result.pricePerShare }
   )
 
   result.inceptionNet = compoundAndAnnualizeDelta(
-    { block: result.inceptionBlockNumber, pps: result.inceptionPricePerShare },
-    { block: blockNumber, pps: result.pricePerShare }, blocksPerDay
+    { time: inceptionTime, pps: result.inceptionPricePerShare },
+    { time: block.timestamp, pps: result.pricePerShare }
   )
 
   const candidates: (number | undefined)[] = []
@@ -163,11 +172,10 @@ export async function _compute(vault: Thing, blockNumber: bigint) {
 }
 
 function compoundAndAnnualizeDelta(
-  before: { block: bigint, pps: bigint },
-  after: { block: bigint, pps: bigint },
-  blocksPerDay: bigint
+  before: { time: bigint, pps: bigint },
+  after: { time: bigint, pps: bigint }
 ) {
   const delta = math.div(after.pps - before.pps, before.pps || 1n)
-  const period = math.div((BigInt(after.block) - BigInt(before.block)), blocksPerDay)
+  const period = Number(after.time - before.time) / 86_400
   return Math.pow(1 + delta, 365.2425 / period) - 1
 }

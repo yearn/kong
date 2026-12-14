@@ -6,7 +6,8 @@ import { EstimatedAprSchema, EvmAddressSchema, ThingSchema, TokenMetaSchema, Vau
 import { parseAbi, toEventSelector, zeroAddress } from 'viem'
 import { z } from 'zod'
 import db, { getSparkline } from '../../../../../db'
-import { getLatestApy, getLatestEstimatedAprV3, getLatestOracleApr } from '../../../../../helpers/apy-apr'
+import { resolveSnapshotTvl } from '../../../../../helpers/snapshot-tvl'
+import { getLatestApy, getLatestEstimatedAprLabel, getLatestEstimatedAprV3, getLatestOracleApr, promoteEstimatedApr } from '../../../../../helpers/apy-apr'
 import { fetchErc20PriceUsd } from '../../../../../prices'
 import { rpcs } from '../../../../../rpcs'
 import * as things from '../../../../../things'
@@ -94,6 +95,15 @@ export const SnapshotSchema = z.object({
 
 type Snapshot = z.infer<typeof SnapshotSchema>
 
+// Composition needs the publisher label even when the vault's own emission is
+// strategy-scoped (dual vault/strategy address, issue #409) and the scoped
+// lookup returns nothing.
+export async function resolveEstimatedApr(chainId: number, address: `0x${string}`) {
+  const estimatedApr = await getLatestEstimatedAprV3(chainId, address)
+  const estimatedAprLabel = estimatedApr?.type ?? await getLatestEstimatedAprLabel(chainId, address)
+  return { estimatedApr, estimatedAprLabel }
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default async function process(chainId: number, address: `0x${string}`, data: any) {
   const snapshot = SnapshotSchema.parse(data)
@@ -104,8 +114,8 @@ export default async function process(chainId: number, address: `0x${string}`, d
   const allocator = await projectDebtAllocator(chainId, address)
 
   const debts = await extractDebts(chainId, address, strategies, allocator)
-  const estimatedApr = await getLatestEstimatedAprV3(chainId, address)
-  const composition = await extractComposition(chainId, address, strategies, debts, estimatedApr?.type)
+  const { estimatedApr, estimatedAprLabel } = await resolveEstimatedApr(chainId, address)
+  const composition = await extractComposition(chainId, address, strategies, debts, estimatedAprLabel)
   const fees = await extractFeesBps(chainId, address, snapshot)
   const locker = snapshot.accountant && snapshot.accountant !== zeroAddress
     && await things.exist(chainId, snapshot.accountant, 'vault')
@@ -158,7 +168,7 @@ export default async function process(chainId: number, address: `0x${string}`, d
     asset, strategies, allocator, roles, debts, composition, fees, locker,
     risk, meta: { ...meta, token },
     sparklines,
-    tvl: sparklines.tvl[0],
+    tvl: resolveSnapshotTvl(sparklines.tvl),
     apy,
     // echo contract state so stale hook.pricePerShare from the erc4626 hook
     // (written before a vault turned yearn: true) gets overwritten on merge
@@ -410,36 +420,22 @@ async function fetchStrategyPerformance(
   // every chunk of `output` is scanned. 30d window comfortably covers any
   // active strategy — stale labels just won't show up, which is the
   // intent for "latest performance".
-  //
-  // The outer scan repeats the chain_id/address/label/series_time predicates
-  // even though the join already constrains them: they are logically redundant
-  // but guarantee static chunk exclusion and use of
-  // idx_output_chain_address_label_series_time on `o` regardless of whether the
-  // planner picks a nested loop (runtime exclusion via lt) or a hash join
-  // (which would otherwise scan every chunk for the chain).
   const result = await db.query(`
-    WITH latest_times AS (
-      SELECT address, label, MAX(series_time) as series_time
+    SELECT address, label, component, value
+    FROM (
+      SELECT address, label, component, value, series_time,
+        MAX(series_time) OVER (PARTITION BY address, label) AS latest
       FROM output
       WHERE chain_id = $1
         AND address = ANY($2)
         AND label = ANY($3)
         AND series_time >= now() - interval '30 days'
-      GROUP BY address, label
-    )
-    SELECT o.address, o.label, o.component, o.value
-    FROM output o
-    JOIN latest_times lt
-      ON o.address = lt.address
-      AND o.label = lt.label
-      AND o.series_time = lt.series_time
-    WHERE o.chain_id = $1
-      AND o.address = ANY($2)
-      AND o.label = ANY($3)
-      AND o.series_time >= now() - interval '30 days'
+    ) o
+    WHERE series_time = latest
   `, [chainId, strategies, labels])
 
   const map = new Map<string, any>()
+  const estimatedComponents = new Map<string, Record<string, number>>()
 
   for (const row of result.rows) {
     const addr = row.address.toLowerCase()
@@ -455,11 +451,13 @@ async function fetchStrategyPerformance(
       if (row.component === 'monthlyNet') perf.historical.monthlyNet = row.value ?? null
       if (row.component === 'inceptionNet') perf.historical.inceptionNet = row.value ?? null
     } else if (estimatedAprLabel && row.label === estimatedAprLabel) {
-      if (!perf.estimated) perf.estimated = { type: estimatedAprLabel, components: {} }
-      if (row.component === 'netAPR') perf.estimated.apr = row.value
-      else if (row.component === 'netAPY') perf.estimated.apy = row.value
-      else perf.estimated.components[row.component] = row.value
+      if (!estimatedComponents.has(addr)) estimatedComponents.set(addr, {})
+      if (row.value != null && row.component != null) estimatedComponents.get(addr)![row.component] = row.value
     }
+  }
+
+  for (const [addr, components] of estimatedComponents) {
+    map.get(addr).estimated = promoteEstimatedApr(estimatedAprLabel!, components)
   }
 
   return map

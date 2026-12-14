@@ -27,57 +27,75 @@ export class EvmLogsExtractor {
       replay: z.boolean().optional()
     }).parse(data)
 
-    const abi = await abiutil.load(abiPath)
-    const defaultStartBlockNumber = await getDefaultStartBlockNumber(chainId)
-    const excludeLimitlist = from < defaultStartBlockNumber
-
-    const events = excludeLimitlist
-      ? abiutil.exclude([...blacklist.events.ignore, ...blacklist.events.limit], abiutil.events(abi))
-      : abiutil.exclude(blacklist.events.ignore, abiutil.events(abi))
-
     let source = 'rpc'
     const logs = await (async () => {
       if (replay) {
         return await fetchLogs(chainId, address, from, to)
-      } else if (await isEnvioSourceTrusted(chainId, address, abiPath, from)) {
-        const { mapped, unmapped } = partitionEnvioEvents(abiPath, events)
-        let envioLogs: Awaited<ReturnType<typeof fetchEnvioLogs>>
-        try {
-          envioLogs = await fetchEnvioLogs(chainId, address, from, to, mapped, abiPath)
-        } catch (error) {
-          if (error instanceof EnvioLagError) {
-            console.info('ENVIO_LAG_RPC', { chainId, address, abiPath, from: String(from), to: String(to), progress: String(error.progress) })
-          } else {
-            console.warn('ENVIO_RPC_FALLBACK', { chainId, address, abiPath, from: String(from), to: String(to), phase: 'extract', error })
-          }
-          return await rpcs.next(chainId, from).getLogs({ address, events, fromBlock: from, toBlock: to })
-        }
-        // Entity coverage is narrower than an ABI. Never credit missing events
-        // as fetched, and verify empty entity results against RPC.
-        const present = new Set(envioLogs.map(log => log.topics[0]))
-        const emptyMapped = mapped.map(event => ({ event, signature: toEventSelector(event) })).filter(({ signature }) => !present.has(signature))
-        const emptySignatures = new Set(emptyMapped.map(({ signature }) => signature))
-        const rpcEvents = [...unmapped, ...emptyMapped.map(({ event }) => event)]
-        const rpcLogs = rpcEvents.length ? await rpcs.next(chainId, from).getLogs({
-          address, events: rpcEvents, fromBlock: from, toBlock: to
-        }) : []
-        if (emptyMapped.length && rpcLogs.some(log => log.topics[0] !== undefined && emptySignatures.has(log.topics[0]))) {
-          await invalidateEnvioSource(chainId, address, abiPath)
-          console.warn('ENVIO_EMPTY_RPC_MISMATCH', { chainId, address, abiPath, from: String(from), to: String(to) })
-          // Once parity is disproven, no rows from this source can credit the
-          // current chunk. Persist revocation first, then rebuild entirely by RPC.
-          return await rpcs.next(chainId, from).getLogs({ address, events, fromBlock: from, toBlock: to })
-        }
-        source = 'envio'
-        return [...envioLogs, ...rpcLogs].sort((a, b) =>
-          Number((a.blockNumber ?? 0n) - (b.blockNumber ?? 0n)) || (a.logIndex ?? 0) - (b.logIndex ?? 0))
       } else {
-        return await rpcs.next(chainId, from).getLogs({
-          address,
-          events,
-          fromBlock: BigInt(from),
-          toBlock: BigInt(to)
-        })
+        const abiEvents = abiutil.events(await abiutil.load(abiPath))
+        const eligibleEvents = abiutil.exclude(blacklist.events.ignore, abiEvents)
+        if (eligibleEvents.length === 0) return []
+
+        const hasLimitedEvents = eligibleEvents.some(event => blacklist.events.limit.includes(event.name))
+        const defaultStartBlockNumber = hasLimitedEvents ? await getDefaultStartBlockNumber(chainId) : 0n
+        const ranges = from < defaultStartBlockNumber && to >= defaultStartBlockNumber
+          ? [
+            { from, to: defaultStartBlockNumber - 1n, excludeLimitlist: true },
+            { from: defaultStartBlockNumber, to, excludeLimitlist: false }
+          ]
+          : [{ from, to, excludeLimitlist: from < defaultStartBlockNumber }]
+        const eventsFor = (excludeLimitlist: boolean) => excludeLimitlist
+          ? abiutil.exclude([...blacklist.events.ignore, ...blacklist.events.limit], abiEvents)
+          : eligibleEvents
+
+        if (ranges.length === 1 && await isEnvioSourceTrusted(chainId, address, abiPath, from)) {
+          const events = eventsFor(ranges[0].excludeLimitlist)
+          if (events.length === 0) return []
+          const { mapped, unmapped } = partitionEnvioEvents(abiPath, events)
+          let envioLogs: Awaited<ReturnType<typeof fetchEnvioLogs>>
+          try {
+            envioLogs = await fetchEnvioLogs(chainId, address, from, to, mapped, abiPath)
+          } catch (error) {
+            if (error instanceof EnvioLagError) {
+              console.info('ENVIO_LAG_RPC', { chainId, address, abiPath, from: String(from), to: String(to), progress: String(error.progress) })
+            } else {
+              console.warn('ENVIO_RPC_FALLBACK', { chainId, address, abiPath, from: String(from), to: String(to), phase: 'extract', error })
+            }
+            return await rpcs.next(chainId, from).getLogs({ address, events, fromBlock: from, toBlock: to })
+          }
+          // Entity coverage is narrower than an ABI. Never credit missing events
+          // as fetched, and verify empty entity results against RPC.
+          const present = new Set(envioLogs.map(log => log.topics[0]))
+          const emptyMapped = mapped.map(event => ({ event, signature: toEventSelector(event) })).filter(({ signature }) => !present.has(signature))
+          const emptySignatures = new Set(emptyMapped.map(({ signature }) => signature))
+          const rpcEvents = [...unmapped, ...emptyMapped.map(({ event }) => event)]
+          const rpcLogs = rpcEvents.length ? await rpcs.next(chainId, from).getLogs({
+            address, events: rpcEvents, fromBlock: from, toBlock: to
+          }) : []
+          if (emptyMapped.length && rpcLogs.some(log => log.topics[0] !== undefined && emptySignatures.has(log.topics[0]))) {
+            await invalidateEnvioSource(chainId, address, abiPath)
+            console.warn('ENVIO_EMPTY_RPC_MISMATCH', { chainId, address, abiPath, from: String(from), to: String(to) })
+            // Once parity is disproven, no rows from this source can credit the
+            // current chunk. Persist revocation first, then rebuild entirely by RPC.
+            return await rpcs.next(chainId, from).getLogs({ address, events, fromBlock: from, toBlock: to })
+          }
+          source = 'envio'
+          return [...envioLogs, ...rpcLogs].sort((a, b) =>
+            Number((a.blockNumber ?? 0n) - (b.blockNumber ?? 0n)) || (a.logIndex ?? 0) - (b.logIndex ?? 0))
+        }
+
+        const fetched = await Promise.all(ranges.map(async range => {
+          const events = eventsFor(range.excludeLimitlist)
+          if (events.length === 0) return []
+
+          return await rpcs.next(chainId, range.from).getLogs({
+            address,
+            events,
+            fromBlock: range.from,
+            toBlock: range.to
+          })
+        }))
+        return fetched.flat()
       }
     })()
     console.info('EVMLOG_SOURCE', { source, chainId, address, abiPath, from: String(from), to: String(to) })
@@ -99,8 +117,9 @@ export class EvmLogsExtractor {
         continue
       }
 
-      const blockTime = ('blockTime' in log ? log.blockTime : undefined) ?? await getBlockTime(chainId, log.blockNumber || undefined)
-      const hookLog = { ...log, blockTime }
+      const storedBlockTime = 'blockTime' in log ? log.blockTime as bigint | undefined : undefined
+      const blockTime = storedBlockTime ?? await getBlockTime(chainId, log.blockNumber ?? undefined)
+      const eventLog = { ...log, blockTime }
       const topic = log.topics[0]
       const topical = hooks.filter(h => h.module.topics && h.module.topics.includes(topic))
 
@@ -108,12 +127,12 @@ export class EvmLogsExtractor {
       for (const hook of topical) {
         hookResult = {
           ...hookResult,
-          ...await hook.module.default(chainId, address, hookLog)
+          ...await hook.module.default(chainId, address, eventLog)
         }
       }
 
       processedLogs.push({
-        ...log,
+        ...eventLog,
         chainId,
         address: getAddress(log.address),
         signature: log.topics[0],
@@ -157,10 +176,10 @@ export function containsBlacklistedAddress(chainId: number, args: any) {
 }
 
 export async function tooSmall(chainId: number, address: EvmAddress, args: any) {
+  const amount = args.value ?? args.assets ?? args.amount
+  if (amount === undefined) return false
   const { success, decimals } = await safeFetchOrExtractDecimals(chainId, address)
   if (!success) return false
-  const amount =  args.value ?? args.assets ?? args.amount
-  if (amount === undefined) return false
   return math.div(BigInt(amount), 10n ** BigInt(decimals)) < 0.1
 }
 

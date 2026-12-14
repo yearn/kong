@@ -1,16 +1,18 @@
 import { compare } from 'compare-versions'
 import { math, multicall3 } from 'lib'
-import { estimateHeight, getBlock } from 'lib/blocks'
+import { estimateHeightWithAge, getBlock } from 'lib/blocks'
 import { EvmLog, EvmLogSchema, Output, OutputSchema, Thing, ThingSchema, zhexstring } from 'lib/types'
-import { ReadContractParameters, getAddress, parseAbi } from 'viem'
+import { getAddress, parseAbi } from 'viem'
 import { mainnet } from 'viem/chains'
 import { z } from 'zod'
 import { first, query } from '../../../db'
 import { Data } from '../../../extract/timeseries'
 import { rpcs } from '../../../rpcs'
+import { resolveTimeseriesBlock } from '../../../helpers/timeseries-block'
 import { extractFeesBps } from '../2/strategy/event/hook'
 import * as snapshot__v2 from '../2/vault/snapshot/hook'
 import * as snapshot__v3 from '../3/vault/snapshot/hook'
+import { readPps, readVanillaPps } from './tranches/assets'
 
 export const APYSchema = z.object({
   chainId: z.number(),
@@ -34,15 +36,17 @@ export const APYSchema = z.object({
 
 export type APY = z.infer<typeof APYSchema>
 
-export default async function _process(chainId: number, address: `0x${string}`, label: 'vault' | 'strategy', data: Data): Promise<Output[]> {
+export default async function _process(
+  chainId: number,
+  address: `0x${string}`,
+  label: 'vault' | 'strategy',
+  data: Data,
+  knownBlockNumber?: bigint,
+): Promise<Output[]> {
   console.info('🧮', data.outputLabel, chainId, address, (new Date(Number(data.blockTime) * 1000)).toDateString())
 
-  let blockNumber: bigint = 0n
-  if(data.blockTime >= BigInt(Math.floor(new Date().getTime() / 1000))) {
-    blockNumber = (await getBlock(chainId)).number
-  } else {
-    blockNumber = await estimateHeight(chainId, data.blockTime)
-  }
+  const blockNumber = knownBlockNumber ?? await resolveTimeseriesBlock(chainId, data)
+  if (blockNumber === undefined) return []
 
   if(!multicall3.supportsBlock(chainId, blockNumber)) {
     console.warn('🚨', 'block not supported', chainId, blockNumber)
@@ -63,7 +67,7 @@ export default async function _process(chainId: number, address: `0x${string}`, 
     strategies.push(...await snapshot__v2.projectStrategies(chainId, address, blockNumber))
   }
 
-  const apy = await _compute(vault, strategies, blockNumber)
+  const apy = await _compute(vault, strategies, blockNumber, { includeLockedProfit: false })
   if (!apy) return []
 
   return OutputSchema.array().parse([
@@ -118,7 +122,12 @@ export default async function _process(chainId: number, address: `0x${string}`, 
   ])
 }
 
-export async function _compute(vault: Thing, strategies: `0x${string}`[], blockNumber: bigint) {
+export async function _compute(
+  vault: Thing,
+  strategies: `0x${string}`[],
+  blockNumber: bigint,
+  options: { includeLockedProfit?: boolean } = {}
+) {
   const { chainId, address } = vault
   const block = await getBlock(chainId, blockNumber)
 
@@ -141,15 +150,10 @@ export async function _compute(vault: Thing, strategies: `0x${string}`[], blockN
     blockTime: block.timestamp,
   })
 
-  const inceptionBlockNumber = await getInceptionBlockNumber(vault, blockNumber)
-  if (!inceptionBlockNumber) return result
+  const inception = await getInception(vault, blockNumber)
+  if (!inception) return result
 
-  result.inceptionBlockNumber = inceptionBlockNumber
-
-  const ppsParameters = {
-    address, functionName: 'pricePerShare' as never,
-    abi: parseAbi(['function pricePerShare() view returns (uint256)'])
-  } as ReadContractParameters
+  result.inceptionBlockNumber = inception.blockNumber
 
   // When the vault's asset is itself a yield-bearing vault (e.g. Locked yvUSD wraps yvUSD),
   // compose PPS values to capture the full economic return, not just the wrapper's bonus.
@@ -162,57 +166,63 @@ export async function _compute(vault: Thing, strategies: `0x${string}`[], blockN
       `,
       [chainId, getAddress(vault.defaults.asset as `0x${string}`), 'vault'])
     : undefined
-  const assetPpsParameters = assetVault ? {
-    address: vault.defaults.asset as `0x${string}`, functionName: 'pricePerShare' as never,
-    abi: parseAbi(['function pricePerShare() view returns (uint256)'])
-  } as ReadContractParameters : undefined
   const assetScale = assetVault ? 10n ** BigInt(assetVault.defaults.decimals ?? 0) : 1n
 
   const day = 24n * 60n * 60n
-  result.weeklyBlockNumber = await estimateHeight(chainId, block.timestamp - 7n * day)
-  result.monthlyBlockNumber = await estimateHeight(chainId, block.timestamp - 30n * day)
+  const weeklyTime = block.timestamp - 7n * day
+  const monthlyTime = block.timestamp - 30n * day
+  const [weeklyEstimate, monthlyEstimate] = await Promise.all([
+    estimateHeightWithAge(chainId, weeklyTime),
+    estimateHeightWithAge(chainId, monthlyTime)
+  ])
+  result.weeklyBlockNumber = weeklyEstimate.height
+  result.monthlyBlockNumber = monthlyEstimate.height
 
-  result.pricePerShare = await rpcs.next(chainId, blockNumber).readContract({...ppsParameters, blockNumber}) as bigint
-  result.inceptionPricePerShare = await rpcs.next(chainId, result.inceptionBlockNumber).readContract({...ppsParameters, blockNumber: result.inceptionBlockNumber}) as bigint
+  // every observation goes through the shared pps reader, so a controller-backed
+  // tranche and an ordinary vault are measured the same way
+  result.pricePerShare = await readPps(vault, blockNumber, { blockTime: block.timestamp })
+  result.inceptionPricePerShare = await readPps(vault, result.inceptionBlockNumber, { blockTime: inception.blockTime })
 
-  if (assetPpsParameters) {
-    const assetPps = await rpcs.next(chainId, blockNumber).readContract({...assetPpsParameters, blockNumber}) as bigint
+  if (assetVault) {
+    const assetPps = await readVanillaPps(chainId, assetVault.address, blockNumber, { blockTime: block.timestamp })
     result.pricePerShare = result.pricePerShare * assetPps / assetScale
-    const assetInceptionPps = await rpcs.next(chainId, result.inceptionBlockNumber).readContract({...assetPpsParameters, blockNumber: result.inceptionBlockNumber}) as bigint
+    const assetInceptionPps = await readVanillaPps(chainId, assetVault.address, result.inceptionBlockNumber, { blockTime: inception.blockTime })
     result.inceptionPricePerShare = result.inceptionPricePerShare * assetInceptionPps / assetScale
   }
 
   if (result.pricePerShare === result.inceptionPricePerShare) return result
 
-  result.weeklyPricePerShare = result.weeklyBlockNumber < result.inceptionBlockNumber ? undefined : await rpcs.next(chainId, result.weeklyBlockNumber).readContract({...ppsParameters, blockNumber: result.weeklyBlockNumber}) as bigint
-  result.monthlyPricePerShare = result.monthlyBlockNumber < result.inceptionBlockNumber ? undefined : await rpcs.next(chainId, result.monthlyBlockNumber).readContract({...ppsParameters, blockNumber: result.monthlyBlockNumber}) as bigint
+  result.weeklyPricePerShare = result.weeklyBlockNumber < result.inceptionBlockNumber ? undefined :
+    await readPps(vault, result.weeklyBlockNumber, { isHistorical: weeklyEstimate.historical })
+  result.monthlyPricePerShare = result.monthlyBlockNumber < result.inceptionBlockNumber ? undefined :
+    await readPps(vault, result.monthlyBlockNumber, { isHistorical: monthlyEstimate.historical })
 
-  if (assetPpsParameters) {
+  if (assetVault) {
     if (result.weeklyPricePerShare !== undefined) {
-      const assetWeeklyPps = await rpcs.next(chainId, result.weeklyBlockNumber).readContract({...assetPpsParameters, blockNumber: result.weeklyBlockNumber}) as bigint
+      const assetWeeklyPps = await readVanillaPps(chainId, assetVault.address, result.weeklyBlockNumber,
+        { isHistorical: weeklyEstimate.historical })
       result.weeklyPricePerShare = result.weeklyPricePerShare * assetWeeklyPps / assetScale
     }
     if (result.monthlyPricePerShare !== undefined) {
-      const assetMonthlyPps = await rpcs.next(chainId, result.monthlyBlockNumber).readContract({...assetPpsParameters, blockNumber: result.monthlyBlockNumber}) as bigint
+      const assetMonthlyPps = await readVanillaPps(chainId, assetVault.address, result.monthlyBlockNumber,
+        { isHistorical: monthlyEstimate.historical })
       result.monthlyPricePerShare = result.monthlyPricePerShare * assetMonthlyPps / assetScale
     }
   }
 
-  const blocksPerDay = (blockNumber - result.weeklyBlockNumber) / 7n
-
   result.weeklyNet = result.weeklyPricePerShare === undefined ? undefined : compoundAndAnnualizeDelta(
-    { block: result.weeklyBlockNumber, pps: result.weeklyPricePerShare },
-    { block: blockNumber, pps: result.pricePerShare }, blocksPerDay
+    { time: weeklyTime, pps: result.weeklyPricePerShare },
+    { time: block.timestamp, pps: result.pricePerShare }
   )
 
   result.monthlyNet = result.monthlyPricePerShare === undefined ? undefined : compoundAndAnnualizeDelta(
-    { block: result.monthlyBlockNumber, pps: result.monthlyPricePerShare },
-    { block: blockNumber, pps: result.pricePerShare }, blocksPerDay
+    { time: monthlyTime, pps: result.monthlyPricePerShare },
+    { time: block.timestamp, pps: result.pricePerShare }
   )
 
   result.inceptionNet = compoundAndAnnualizeDelta(
-    { block: result.inceptionBlockNumber, pps: result.inceptionPricePerShare },
-    { block: blockNumber, pps: result.pricePerShare }, blocksPerDay
+    { time: inception.blockTime, pps: result.inceptionPricePerShare },
+    { time: block.timestamp, pps: result.pricePerShare }
   )
 
   const candidates: (number | undefined)[] = []
@@ -246,23 +256,25 @@ export async function _compute(vault: Thing, strategies: `0x${string}`[], blockN
     }
   }
 
-  result.lockedProfit = compare(vault.defaults.apiVersion, '3.0.0', '>=')
-    ? await extractLockedProfit__v3(chainId, address, blockNumber)
-    : await extractLockedProfit__v2(chainId, address, blockNumber)
+  if (options.includeLockedProfit !== false) {
+    result.lockedProfit = compare(vault.defaults.apiVersion, '3.0.0', '>=')
+      ? await extractLockedProfit__v3(chainId, address, blockNumber)
+      : await extractLockedProfit__v2(chainId, address, blockNumber)
+  }
 
   return result
 }
 
-async function getInceptionBlockNumber(vault: Thing, blockNumber: bigint) {
+async function getInception(vault: Thing, blockNumber: bigint) {
   const { chainId, address } = vault
-  const [first, second] = await getFirstTwoHarvestBlocks(vault)
+  const [first, second] = await getFirstTwoHarvests(vault)
 
   if(!(first && second)) {
     console.warn('🚨', 'harvests < 2', chainId, address)
     return undefined
   }
 
-  if(first > blockNumber) {
+  if(first.blockNumber > blockNumber) {
     console.warn('🚨', 'first > blockNumber', chainId, address)
     return undefined
   }
@@ -291,21 +303,19 @@ export async function extractFees__v2(chainId: number, vault: `0x${string}`, api
   }
 }
 
-async function getFirstTwoHarvestBlocks(vault: Thing) {
-  const harvests = await query<EvmLog>(EvmLogSchema, `
+async function getFirstTwoHarvests(vault: Thing) {
+  return query<EvmLog>(EvmLogSchema, `
   SELECT * FROM evmlog WHERE chain_id = $1 AND address = $2 AND event_name IN ('StrategyReported', 'Reported')
   ORDER BY block_number, log_index LIMIT 2`,
   [vault.chainId, vault.address])
-  return harvests.map(h => h.blockNumber)
 }
 
 function compoundAndAnnualizeDelta(
-  before: { block: bigint, pps: bigint },
-  after: { block: bigint, pps: bigint },
-  blocksPerDay: bigint
+  before: { time: bigint, pps: bigint },
+  after: { time: bigint, pps: bigint }
 ) {
   const delta = math.div(after.pps - before.pps, before.pps || 1n)
-  const period = math.div((BigInt(after.block) - BigInt(before.block)), blocksPerDay)
+  const period = Number(after.time - before.time) / 86_400
   return Math.pow(1 + delta, 365.2425 / period) - 1
 }
 

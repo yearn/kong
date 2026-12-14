@@ -1,0 +1,34 @@
+name: Deploy to Cloudflare Workers
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - 'packages/web/**'
+      - 'packages/lib/**'
+      - 'bun.lock'
+      - '.github/workflows/cloudflare-deploy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'packages/web/**'
+      - 'packages/lib/**'
+      - 'bun.lock'
+      - '.github/workflows/cloudflare-deploy.yml'
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+cache-mode: none
+
+jobs:
+  deploy:
+    uses: yearn/yearn-gha/.github/workflows/cloudflare-deploy-cf.yml@18c38af52258aab1a99da3b3729aa41e6b0f60bd
+    with:
+      project: kong-api
+      sync-secrets: true
+      working-directory: packages/web
+      identity-id: ${{ github.event_name == 'pull_request' && vars.DOPPLER_CF_PREVIEW_IDENTITY_ID || vars.DOPPLER_CF_PRODUCTION_IDENTITY_ID }}
+      build-identity-id: ${{ github.event_name == 'pull_request' && vars.DOPPLER_CF_PREVIEW_BUILD_IDENTITY_ID || vars.DOPPLER_CF_PRODUCTION_BUILD_IDENTITY_ID }}

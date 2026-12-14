@@ -1,14 +1,22 @@
 import { createKeyv } from '@keyv/redis'
 import { createClient } from '@redis/client'
+import { delegate, perRequest } from '../request-scope'
 
-export const writeClient = createClient({ url: process.env.REST_CACHE_REDIS_URL || 'redis://localhost:6379' })
+const redisOptions = { url: process.env.REST_CACHE_REDIS_URL || 'redis://localhost:6379', disableClientInfo: true }
 
-writeClient.on('error', (error) => console.error('rest cache write client', error))
+const currentWriteClient = perRequest(() => {
+  const client = createClient(redisOptions)
+  client.on('error', (error) => console.error('rest cache write client', error))
+  return client
+})
 
-const keyv = createKeyv(process.env.REST_CACHE_REDIS_URL || 'redis://localhost:6379')
+export const writeClient = delegate(currentWriteClient)
+
+const keyv = delegate(perRequest(() => createKeyv(redisOptions)))
 
 const DEFAULT_REDIS_MSET_TARGET_BYTES = 8 * 1024 * 1024
 const REDIS_MSET_HARD_LIMIT_BYTES = 10 * 1024 * 1024
+const REDIS_GET_CONCURRENCY = 5
 const parsedRedisMSetTargetBytes = parseInt(
   process.env.REST_CACHE_REDIS_MAX_REQUEST_BYTES || `${DEFAULT_REDIS_MSET_TARGET_BYTES}`,
   10,
@@ -75,11 +83,52 @@ export function splitPairsForMSet(
   return chunks
 }
 
-export async function cacheMSet(pairs: Array<[string, string]>): Promise<void> {
-  if (pairs.length === 0) return
-  if (!writeClient.isOpen) await writeClient.connect()
+const writeConnections = new WeakMap<object, Promise<unknown>>()
 
-  for (const chunk of splitPairsForMSet(pairs)) {
+async function connectWriteClient(): Promise<void> {
+  const client = currentWriteClient()
+  const pending = writeConnections.get(client)
+  if (pending) { await pending; return }
+  if (writeClient.isOpen) return
+  const connection = writeClient.connect()
+  writeConnections.set(client, connection)
+  try { await connection } finally { writeConnections.delete(client) }
+}
+
+/** The raw Redis client, connected, for commands Keyv does not offer (hashes). */
+export async function cacheClient(): Promise<typeof writeClient> {
+  await connectWriteClient()
+  return writeClient
+}
+
+export async function cacheMGet(keys: string[]): Promise<Array<string | null>> {
+  if (keys.length === 0) return []
+  await connectWriteClient()
+  // Upstash also limits the combined response to MGET. Read histories separately
+  // so their total size cannot exceed the limit for a single command.
+  const values: Array<string | null> = []
+  for (let i = 0; i < keys.length; i += REDIS_GET_CONCURRENCY) {
+    const results = await Promise.allSettled(
+      keys.slice(i, i + REDIS_GET_CONCURRENCY).map(key => writeClient.get(key)),
+    )
+    // Settle all in-flight reads before returning an error to the refresh job.
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+      values.push(result.value)
+    }
+  }
+  return values
+}
+
+export async function cacheMSet(pairs: Array<[string, string]>, options: { atomic?: boolean } = {}): Promise<void> {
+  if (pairs.length === 0) return
+  if (options.atomic && estimateMSetRequestSize(pairs) > REDIS_MSET_HARD_LIMIT_BYTES) {
+    throw new Error('Atomic Redis MSET payload exceeds hard limit')
+  }
+  const chunks = options.atomic ? [pairs] : splitPairsForMSet(pairs)
+  await connectWriteClient()
+
+  for (const chunk of chunks) {
     await writeClient.mSet(chunk)
   }
 }
