@@ -87,10 +87,10 @@ describe('envio', function() {
   })
 
   it('keeps unmapped events for RPC instead of silently discarding them', () => {
-    const events = parseAbi(['event StrategyChanged(address indexed strategy, uint256 change_type)', 'event UpdateRoleManager(address indexed role_manager)'])
+    const events = parseAbi(['event StrategyChanged(address indexed strategy, uint256 change_type)', 'event RoleStatusChanged(uint256 indexed role, uint256 indexed status)'])
     const { mapped, unmapped } = partitionEnvioEvents('yearn/3/vault', events)
     expect(mapped.map(event => event.name)).to.deep.equal(['StrategyChanged'])
-    expect(unmapped.map(event => event.name)).to.deep.equal(['UpdateRoleManager'])
+    expect(unmapped.map(event => event.name)).to.deep.equal(['RoleStatusChanged'])
   })
 
   it('rejects malformed entity responses instead of treating them as empty coverage', async () => {
