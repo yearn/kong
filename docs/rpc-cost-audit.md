@@ -18,7 +18,9 @@ In the same window, 487 TVL hook invocations logged both `tvl,tvl-c` together. A
 
 On December 14, all 1,318 indexed Ethereum v2 strategies had a snapshot from the previous hour. Of those, 1,165 reported zero debt, 1,045 reported both zero debt and zero estimated total assets, and 116 reported zero debt with positive estimated total assets. The six-hour vault refresh filter merged in [PR #554](https://github.com/yearn/kong/pull/554) matched zero of the 1,318 when evaluated against the live rows. It reads `hook.tvl.close`, while the v2 strategy hook records `totalDebt` and the raw snapshot records `estimatedTotalAssets`.
 
-A slower refresh for strategies with confirmed zero debt **and** zero assets would address this workload directly. It needs continued event indexing, prompt refresh after activity, and periodic reconciliation for changes without an event. At 96 completed sweeps per day, moving an unchanged population of 1,045 such strategies to four refreshes per day would avoid 96,140 **snapshot jobs** per day. That scenario assumes the same population and schedule throughout the day. Provider savings require RPC attempt counts by caller and method.
+The updated worker records the block at which a v2 strategy has confirmed zero debt **and** zero estimated assets. The next fanouts keep scanning its events and defer its snapshot for up to six hours. A newer indexed strategy event or parent-vault event naming the strategy makes it eligible at the next fanout. Replays bypass the gate. Strategies with missing observations refresh at their usual cadence. The optional lender-status read now runs inside the existing strategy snapshot multicall.
+
+At 96 completed sweeps per day, moving an unchanged population of 1,045 such strategies to four refreshes per day would avoid 96,140 **snapshot jobs** per day. That scenario assumes the same population and schedule throughout the day. Compare RPC attempts for `extract.snapshot` against Chainstack RUs over matching windows to measure actual savings.
 
 ### Runtime settings
 
@@ -31,9 +33,11 @@ A slower refresh for strategies with confirmed zero debt **and** zero assets wou
 | `DEFAULT_START_DAYS_AGO=14`, `PRICE_SERVICE_API_KEY` | The worker uses the configured default lookback and authenticates to the price service. Historical block and PPS caching use code-defined TTLs. |
 | `OUTPUT_SKIP_UNCHANGED=true` | Suppresses unchanged current-day database writes after extraction. The RPC reads have already happened. |
 | `MQ_CONCURRENCY_MAX_PER_PROCESSOR*`, `MQ_CONCURRENCY_THRESHOLD*`, `MQ_INVENTORY=false` | Global settings apply to unsuffixed queues. Gnosis and Polygon extract queues use their explicit overrides. Other chain queues use the built-in maximum of 50 and threshold of 200. The inventory flag controls queue counters. |
-| `POSTGRES_*`, `WEBHOOK_SECRET_S_*` | Ingest uses the database connection and all four configured subscription secrets. The deployed database parser treats the string `false` in `POSTGRES_SSL_REJECT_UNAUTHORIZED` as truthy, so the connection uses certificate verification. |
+| `POSTGRES_*`, `WEBHOOK_SECRET_S_*` | Ingest uses the database connection and all four configured subscription secrets. The deployed database parser treats the string `false` in `POSTGRES_SSL_REJECT_UNAUTHORIZED` as truthy. Production uses certificate verification. The matching explicit config value is `true`. |
 | `DOPPLER_CONFIG`, `DOPPLER_ENVIRONMENT`, `DOPPLER_PROJECT`, `RENDER_ENV_GROUP_ID` | Deployment metadata. |
 | `GQL_ENABLE_CACHE`, `GQL_PORT`, `APE_TAX_VAULTS`, `GITHUB_PERSONAL_ACCESS_TOKEN`, `USE_PRICE_SERVICE`, `WAVEYDB_*`, `YDAEMON_API`, `YPRICE_*` | No active ingest reader. The web API has its own Doppler project for GraphQL caching. |
+
+The worker now waits for Redis before starting processors and reads the OTLP service name from its environment. If the exporter reports a failed delivery, the Render log includes the interval's RPC attempt total and its top eight chain/caller/method groups. The repository pins Node in `.node-version` so Doppler syncs can replace the service environment without dropping the runtime version.
 
 ## October 30 follow-up: recurring discovery and cache reuse
 

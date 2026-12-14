@@ -29,6 +29,12 @@ describe('upsertSnapshotData', () => {
     return (await client.query('SELECT * FROM snapshot')).rows[0]
   }
 
+  it('discards an older zero-balance observation loaded after a newer strategy snapshot', async () => {
+    await upsertSnapshotData({ ...base, blockNumber: 102n, hook: { idleV2StrategyBlock: null } }, client)
+    await upsertSnapshotData({ ...base, hook: { idleV2StrategyBlock: '100' } }, client)
+    expect((await read()).hook.idleV2StrategyBlock).to.equal(null)
+  })
+
   it('inserts the incoming snapshot without manufacturing absent meta', async () => {
     await upsertSnapshotData({ ...base, snapshot: { name: 'Vault' }, hook: { aggregateTvlTarget: null } }, client)
     const row = await read()

@@ -52,6 +52,29 @@ describe('metrics', function() {
     expect(bodies[0]).to.contain('kong-ingest-fixture')
   })
 
+  it('summarizes failed RPC metric exports without logging the collector response', async () => {
+    const server = createServer((_req, res) => { res.writeHead(400); res.end('collector response') })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as { port: number }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', `http://127.0.0.1:${port}/v1/metrics`)
+      vi.resetModules()
+      const { countMetric, flush } = await import('./metrics')
+      for (const retry of ['true', 'false']) {
+        countMetric('rpc.attempt', 3, { chainId: '1', caller: 'extract.snapshot', method: 'eth_call', retry })
+      }
+      await flush()
+      expect(warn.mock.calls).to.deep.include(['OTLP metrics export failed', {
+        rpcAttempts: 6, topChainCallerMethod: { '1/extract.snapshot/eth_call': 6 }
+      }])
+    } finally {
+      warn.mockRestore()
+      server.close()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('opts into gzip OTLP requests only when configured', async function() {
     const requests: { encoding: string | undefined; body: Buffer }[] = []
     const server = createServer((req, res) => {

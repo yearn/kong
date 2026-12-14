@@ -241,7 +241,11 @@ export async function upsertSnapshotData(snapshot: Snapshot, client?: PoolClient
         || CASE WHEN $8::jsonb IS NULL THEN '{}'::jsonb
           ELSE jsonb_build_object('meta',
             COALESCE(NULLIF(snapshot.hook->'meta', 'null'::jsonb), '{}'::jsonb) || $8::jsonb)
-        END,
+        END
+        -- An out-of-order load cannot certify that a strategy is still idle.
+        || CASE WHEN EXCLUDED.block_number < snapshot.block_number AND
+            (snapshot.hook ? 'idleV2StrategyBlock' OR $4::jsonb ? 'idleV2StrategyBlock')
+          THEN '{"idleV2StrategyBlock": null}'::jsonb ELSE '{}'::jsonb END,
       block_number = EXCLUDED.block_number,
       block_time = EXCLUDED.block_time
   `, [snapshot.chainId, snapshot.address, snapshot.snapshot, hook,
