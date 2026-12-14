@@ -38,7 +38,7 @@ describe('v2 idle strategy observations', () => {
       expect(await idle()).to.equal(false)
       await client.query('ROLLBACK TO SAVEPOINT eligibility')
     }
-    await client.query("UPDATE snapshot SET block_time = now() - interval '6 hours'")
+    await client.query('UPDATE snapshot SET block_time = now() - $1::interval', ['6 hours'])
     expect(await idle()).to.equal(false)
   })
 
