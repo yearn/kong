@@ -30,5 +30,11 @@ export function delegate<T extends object>(current: () => T): T {
       const value = Reflect.get(target, key)
       return typeof value === 'function' ? value.bind(target) : value
     },
+    set: (_, key, value) => Reflect.set(current(), key, value),
+    has: (_, key) => Reflect.has(current(), key),
+    defineProperty: (_, key, descriptor) => Reflect.defineProperty(current(), key, descriptor),
+    deleteProperty: (_, key) => Reflect.deleteProperty(current(), key),
+    getOwnPropertyDescriptor: (_, key) => Reflect.getOwnPropertyDescriptor(current(), key),
+    getPrototypeOf: () => Reflect.getPrototypeOf(current()),
   })
 }
