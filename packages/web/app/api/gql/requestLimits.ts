@@ -33,7 +33,10 @@ export const limitQueryWork: ValidationRule = (context) => ({
       })
     }
 
-    if (!withinBudget(operation.selectionSet, 1)) {
+    // Introspection runs only where route.ts enables it, and Sandbox's standard query nests past maxDepth.
+    const introspectionOnly = operation.selectionSet.selections.every((selection) =>
+      selection.kind === 'Field' && (selection.name.value === '__schema' || selection.name.value === '__type'))
+    if (!introspectionOnly && !withinBudget(operation.selectionSet, 1)) {
       context.reportError(new GraphQLError('GraphQL operation exceeds the query budget.', { nodes: operation }))
     }
   }

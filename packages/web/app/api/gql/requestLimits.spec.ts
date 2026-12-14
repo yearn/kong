@@ -1,4 +1,4 @@
-import { buildSchema, parse, specifiedRules, validate } from 'graphql'
+import { buildSchema, getIntrospectionQuery, parse, specifiedRules, validate } from 'graphql'
 import { describe, expect, it } from 'vitest'
 import { limitQueryWork, maxRequestBytes, readLimitedBody } from './requestLimits'
 
@@ -13,6 +13,13 @@ describe('GraphQL request limits', () => {
   it('counts root fields referenced through fragments', () => {
     const fields = Array.from({ length: 17 }, (_, index) => `vault${index}: vault { name }`).join(' ')
     expect(check(`{ ...Details } fragment Details on Query { ${fields} }`))
+      .toContainEqual(expect.objectContaining({ message: 'GraphQL operation exceeds the query budget.' }))
+  })
+
+  it('lets the standard introspection query through but still limits operations that mix in data fields', () => {
+    expect(check(getIntrospectionQuery())).toEqual([])
+    const deep = 'vault { parent { parent { parent { parent { parent { parent { parent { parent { parent { parent { parent { parent { name } } } } } } } } } } } } }'
+    expect(check(`{ __schema { queryType { name } } ${deep} }`))
       .toContainEqual(expect.objectContaining({ message: 'GraphQL operation exceeds the query budget.' }))
   })
 
