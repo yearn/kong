@@ -1,5 +1,8 @@
 import { abisConfig, chains, mq, sentry } from 'lib'
+import { Thing } from 'lib/types'
+import { getAddress } from 'viem'
 import * as things from '../things'
+import { getVaultMetas } from '../abis/yearn/lib/meta'
 import db from '../db'
 import { clearNegativePriceCache } from '../prices'
 import { clearNegativeAprOracleCache } from '../abis/yearn/3/vault/timeseries/apr-oracle/hook'
@@ -15,6 +18,18 @@ async function findFreshDust(): Promise<Set<string>> {
     AND block_time > now() - $2::interval`,
   [Number(process.env.MIN_TVL_USD ?? 100), DUST_REFRESH])
   return new Set(result.rows.map(row => `${row.chain_id}:${row.address}`))
+}
+
+async function activeYearnVaults(vaults: Thing[]): Promise<Thing[]> {
+  const chainIds = [...new Set(vaults.map(vault => vault.chainId))]
+  const metas = new Map(await Promise.all(
+    chainIds.map(async chainId => [chainId, await getVaultMetas(chainId)] as const)
+  ))
+  return vaults.filter(vault => {
+    if (String(vault.defaults.yearn) !== 'true' && vault.defaults.origin !== 'yearn') return false
+    const meta = metas.get(vault.chainId)?.[getAddress(vault.address)]
+    return !meta?.isRetired && !meta?.isHidden
+  })
 }
 
 export default class AbisFanout {
@@ -55,7 +70,8 @@ export default class AbisFanout {
 
       if (abi.things) {
         const chainIds = chains.map(chain => chain.id) as number[]
-        const _things = (await things.get(abi.things)).filter(thing => chainIds.includes(thing.chainId))
+        const listed = (await things.get(abi.things)).filter(thing => chainIds.includes(thing.chainId))
+        const _things = abi.things.label === 'vault' ? await activeYearnVaults(listed) : listed
         for (const _thing of _things) {
           console.info('🤝', 'thing', 'abiPath', abi.abiPath, _thing.chainId, _thing.address)
           const _data = {
