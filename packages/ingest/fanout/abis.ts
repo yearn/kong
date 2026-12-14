@@ -7,6 +7,7 @@ import db from '../db'
 import { clearNegativePriceCache } from '../prices'
 import { clearNegativeAprOracleCache } from '../abis/yearn/3/vault/timeseries/apr-oracle/hook'
 import WebhookCollector from './webhooks'
+import { findIdleV2Strategies } from './idle-v2-strategies'
 import { findBusyMatch } from './isBusy'
 
 const DUST_REFRESH = '6 hours'
@@ -50,9 +51,8 @@ export default class AbisFanout {
       await Promise.all([clearNegativePriceCache(), clearNegativeAprOracleCache()])
     }
 
-    // ponytail: vaults under MIN_TVL_USD refresh every DUST_REFRESH, so a deposit into
-    // one shows up that late. Wake on new evmlogs if the lag ever matters.
-    const dust = replay ? new Set<string>() : await findFreshDust()
+    const [dust, idleStrategies] = replay ? [new Set<string>(), new Set<string>()]
+      : await Promise.all([findFreshDust(), findIdleV2Strategies(DUST_REFRESH)])
 
     const webhookCollector = new WebhookCollector()
 
@@ -87,7 +87,9 @@ export default class AbisFanout {
               only: false
             } }
           await mq.add(mq.job.fanout.events, _data)
-          if (!dust.has(`${_thing.chainId}:${_thing.address}`)) {
+          const key = `${_thing.chainId}:${_thing.address}`
+          const defer = abi.abiPath === 'yearn/2/strategy' ? idleStrategies.has(key) : dust.has(key)
+          if (!defer) {
             await mq.add(mq.job.extract.snapshot, _data)
             await mq.add(mq.job.fanout.timeseries, _data)
           }

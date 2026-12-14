@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ContractFunctionExecutionError, getAddress, parseAbi, zeroAddress } from 'viem'
+import { getAddress, parseAbi, zeroAddress } from 'viem'
 import { ThingSchema, Tradeable, TradeableSchema, zhexstring } from 'lib/types'
 import { fetchErc20PriceUsd } from '../../../../../prices'
 import { priced } from 'lib/math'
@@ -26,6 +26,12 @@ const SnapshotSchema = z.object({
 
 export type Snapshot = z.infer<typeof SnapshotSchema>
 
+const ObservationSchema = SnapshotSchema.extend({
+  blockNumber: z.bigint(),
+  estimatedTotalAssets: z.bigint().optional(),
+  lendStatuses: z.unknown()
+})
+
 export const RewardSchema = z.object({
   chainId: z.number(),
   address: zhexstring,
@@ -48,17 +54,22 @@ export const LenderStatusSchema = z.object({
 export type LenderStatus = z.infer<typeof LenderStatusSchema>
 
 export default async function process(chainId: number, address: `0x${string}`, data: object) {
-  const snapshot = SnapshotSchema.parse(data)
+  const snapshot = ObservationSchema.parse(data)
   await processTradeFactory(chainId, snapshot)
-  const { totalDebt, totalDebtUsd } = await extractTotalDebtFromSnapshot(chainId, address, snapshot)
-  const lenderStatuses = await extractLenderStatuses(chainId, address)
+  const { blockNumber, estimatedTotalAssets, lendStatuses } = snapshot
+  const { totalDebt, totalDebtUsd } = await extractTotalDebt(chainId, snapshot.vault, address, snapshot.want, blockNumber)
+  const lenderStatuses = parseLenderStatuses(lendStatuses)
+  // An explicit null clears a previous idle observation across the BullMQ JSON boundary.
+  const idleV2StrategyBlock = totalDebt === 0n && estimatedTotalAssets === 0n && !borkedVaults.includes(getAddress(snapshot.vault))
+    ? blockNumber.toString()
+    : null
   const lastReportDetail = await fetchLastReportDetail(chainId, address)
   const claims = await computeRewards(chainId, address, snapshot)
   const vaultMeta = await getVaultMeta(chainId, address)
   const meta = vaultMeta ?? await getStrategyMeta(chainId, address)
   const estimated = await getLatestEstimatedApr(chainId, address)
   const aggregateTvlTarget = routerTarget(chainId, snapshot)
-  return { totalDebt, totalDebtUsd, lenderStatuses, lastReportDetail, claims, meta, aggregateTvlTarget, performance: { estimated, oracle: undefined, historical: undefined } }
+  return { totalDebt, totalDebtUsd, idleV2StrategyBlock, lenderStatuses, lastReportDetail, claims, meta, aggregateTvlTarget, performance: { estimated, oracle: undefined, historical: undefined } }
 }
 
 export function routerTarget(chainId: number, snapshot: Snapshot) {
@@ -82,10 +93,6 @@ export async function processTradeFactory(chainId: number, snapshot: Snapshot) {
   }))
 }
 
-async function extractTotalDebtFromSnapshot(chainId: number, strategy: `0x${string}`, snapshot: Snapshot) {
-  return await extractTotalDebt(chainId, snapshot.vault, strategy, snapshot.want)
-}
-
 export async function extractTotalDebt(chainId: number, vault: `0x${string}`, strategy: `0x${string}`, want: `0x${string}`, blockNumber?: bigint) {
   if (borkedVaults.includes(getAddress(vault))) return {
     totalDebt: 0n,
@@ -93,6 +100,7 @@ export async function extractTotalDebt(chainId: number, vault: `0x${string}`, st
   }
 
   const { totalDebt } = await extractStrategyParams(chainId, vault, strategy, blockNumber)
+  if (totalDebt === 0n) return { totalDebt, totalDebtUsd: 0 }
 
   const { priceUsd } = await fetchErc20PriceUsd(chainId, want, blockNumber)
   const erc20 = await fetchOrExtractErc20(chainId, want)
@@ -144,31 +152,17 @@ export async function fetchApiVersion(chainId: number, vault: `0x${string}`, blo
   return apiVersion
 }
 
-export async function extractLenderStatuses(chainId: number, address: `0x${string}`, blockNumber?: bigint) {
-  try {
-    return (await rpcs.next(chainId, blockNumber).readContract({
-      address, functionName: 'lendStatuses',
-      abi: parseAbi([
-        'struct lendStatus { string name; uint256 assets; uint256 rate; address add; }',
-        'function lendStatuses() view returns (lendStatus[])'
-      ]),
-      blockNumber
-    })).map(status => LenderStatusSchema.parse({
-      name: status.name,
-      assets: status.assets,
-      rate: status.rate,
-      address: status.add
-    }))
+// An unsupported optional selector yields undefined in viem's per-field multicall result.
+const LenderResults = z.array(LenderStatusSchema.omit({ address: true }).extend({ add: zhexstring }))
 
-  } catch(error) {
-    if(error instanceof ContractFunctionExecutionError) return []
-    throw error
-  }
+export function parseLenderStatuses(value: unknown): LenderStatus[] {
+  return LenderResults.parse(value ?? []).map(({ add, ...status }) => ({ ...status, address: add }))
 }
 
 async function computeRewards(chainId: number, strategy: `0x${string}`, snapshot: Snapshot) {
   if (!snapshot.tradeFactory || snapshot.tradeFactory === zeroAddress) return []
   const tradeables = await fetchTradeables(chainId, strategy, snapshot.tradeFactory)
+  if (tradeables.length === 0) return []
   const balances = await extractBalances(chainId, strategy, tradeables)
 
   const result: Reward[] = []

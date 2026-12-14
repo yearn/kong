@@ -19,8 +19,6 @@ services:
     startCommand: bun run --filter ingest production
     envVars:
       - fromGroup: kong
-      - key: NODE_VERSION
-        value: "26.13.1"
       - key: REDIS_HOST
         fromService:
           type: redis

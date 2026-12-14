@@ -83,6 +83,28 @@ describe('ABI fanout dust gate', () => {
   })
 })
 
+describe('v2 strategy cadence', () => {
+  const abi = { abiPath: 'yearn/2/strategy', sources: [], things: { label: 'strategy', filter: [] } }
+
+  it('continues scanning idle strategies and refreshes active strategies even at a dust vault address', async () => {
+    abisConfig.abis = [abi]
+    getThings.mockResolvedValue([thing(1), thing(2)])
+    query.mockResolvedValueOnce({ rows: [{ chain_id: 1, address: address(2) }] }) // vault dust
+    query.mockResolvedValueOnce({ rows: [{ chain_id: 1, address: address(1) }] }) // idle strategy
+    await new AbisFanout().fanout({})
+    expect(jobsFor(1)).toEqual(['events'])
+    expect(jobsFor(2)).toEqual(['events', 'snapshot', 'timeseries'])
+  })
+
+  it('refreshes historical replays regardless of the last idle observation', async () => {
+    abisConfig.abis = [abi]
+    getThings.mockResolvedValue([thing(1)])
+    await new AbisFanout().fanout({ replay: { enabled: true } })
+    expect(query).not.toHaveBeenCalled()
+    expect(jobsFor(1)).toEqual(['events', 'snapshot', 'timeseries'])
+  })
+})
+
 describe('ABI fanout vault eligibility', () => {
   const vaultAbi = (label: string) => ({ abiPath: 'yearn/3/vault', sources: [], things: { label, filter: [] } })
 

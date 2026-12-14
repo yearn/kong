@@ -4,7 +4,8 @@ import db, { toUpsertSql } from '../../../../../db'
 import * as dbModule from '../../../../../db'
 import { rpcs } from '../../../../../rpcs'
 import { getLatestApy, getLatestEstimatedApr, getLatestEstimatedAprV3 } from '../../../../../helpers/apy-apr'
-import { extractLenderStatuses, fetchApiVersion, processTradeFactory, routerTarget } from './hook'
+import { parseLenderStatuses, fetchApiVersion, processTradeFactory, routerTarget } from './hook'
+import { lenderAbi } from '../abi'
 import * as things from '../../../../../things'
 import * as blocks from 'lib/blocks'
 import { mq } from 'lib'
@@ -63,8 +64,15 @@ describe('abis/yearn/2/strategy/snapshot/hook', function() {
     })
   })
 
+  async function historicalLenderStatuses(address: `0x${string}`, blockNumber: bigint) {
+    const [field] = await rpcs.next(mainnet.id, blockNumber).multicall({
+      contracts: [{ address, abi: lenderAbi, functionName: 'lendStatuses' }], blockNumber
+    })
+    return parseLenderStatuses(field.result)
+  }
+
   it.skipIf(!process.env.HTTP_ARCHIVE_1)('extracts lender statuses', async function() {
-    const statuses = await extractLenderStatuses(mainnet.id, '0x2216E44fA633ABd2540dB72Ad34b42C7F1557cd4', 18530014n)
+    const statuses = await historicalLenderStatuses('0x2216E44fA633ABd2540dB72Ad34b42C7F1557cd4', 18530014n)
     expect(statuses).to.be.an('array')
     expect(statuses).to.have.length(2)
     expect(statuses[1]).to.deep.equal({
@@ -76,7 +84,7 @@ describe('abis/yearn/2/strategy/snapshot/hook', function() {
   })
 
   it.skipIf(!process.env.HTTP_ARCHIVE_1)('extracts no lender statuses', async function() {
-    const statuses = await extractLenderStatuses(mainnet.id, '0x120FA5738751b275aed7F7b46B98beB38679e093', 18530014n)
+    const statuses = await historicalLenderStatuses('0x120FA5738751b275aed7F7b46B98beB38679e093', 18530014n)
     expect(statuses).to.be.an('array')
     expect(statuses).to.have.length(0)
   })
