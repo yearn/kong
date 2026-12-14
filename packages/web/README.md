@@ -1,5 +1,6 @@
 A Next.js App Router app built with [vinext](https://vinext.dev) (Vite) and served by the Cloudflare Worker in
-`worker/index.ts`. `bun run build:cloudflare` builds it; wrangler bundles `worker.ts` for deploy.
+`worker/index.ts`. `cloudflare.config.ts` configures the Worker; `bun run build:cloudflare` writes the
+Build Output that `cf deploy --prebuilt` uploads.
 
 ## Getting Started
 
@@ -42,7 +43,7 @@ Only available when `NODE_ENV=development`.
 ## Cache refresh jobs
 
 The Redis REST caches are refreshed by routes under `app/api/cron/`, scheduled by
-`triggers.crons` in `wrangler.jsonc` and mapped to routes in `cron-triggers.ts`. The
+`CRON_JOBS` in `cron-triggers.ts`, which `cloudflare.config.ts` turns into the Worker's cron triggers. The
 worker's `scheduled()` handler calls each route in process with
 `Authorization: Bearer $CRON_SECRET`, and each route pushes an up/down heartbeat to the
 Uptime Kuma URL named in its route file. A Workers cron run gets 15 min of wall time.

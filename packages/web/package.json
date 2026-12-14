@@ -10,7 +10,7 @@
     "clean": "rm -rf dist .next node_modules",
     "lint": "next lint",
     "typecheck": "node ../../scripts/typecheck.mjs --project tsconfig.typecheck.json",
-    "build:cloudflare": "vite build && rm -f .wrangler/deploy/config.json"
+    "build:cloudflare": "vite build"
   },
   "dependencies": {
     "@apollo/server": "5.5.1",
@@ -43,7 +43,7 @@
     "zod": "3.22.4"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.72.1",
+    "@cloudflare/vite-plugin": "2.0.3",
     "@eslint/eslintrc": "3.2.0",
     "@eslint/js": "9.19.0",
     "@tailwindcss/postcss": "4.3.3",
@@ -63,8 +63,7 @@
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "vite": "8.3.1",
     "vite-css-modules": "1.16.1",
-    "vitest": "4.1.11",
-    "wrangler": "4.163.0"
+    "vitest": "4.1.11"
   },
   "type": "module"
 }

@@ -25,7 +25,7 @@ cache-mode: none
 
 jobs:
   deploy:
-    uses: yearn/yearn-gha/.github/workflows/cloudflare-deploy.yml@24e3397dae6f5ab97f3903ccf91143ad08e7d83e
+    uses: yearn/yearn-gha/.github/workflows/cloudflare-deploy-cf.yml@18c38af52258aab1a99da3b3729aa41e6b0f60bd
     with:
       project: kong-api
       sync-secrets: true
