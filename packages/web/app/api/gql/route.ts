@@ -32,7 +32,7 @@ const plugins = [
 
 if (enableCache) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const keyv = delegate(perRequest(() => new Keyv<string>({ store: new KeyvRedis(redisUrl) as any })))
+  const keyv = delegate(perRequest(() => new Keyv<string>({ store: new KeyvRedis({ url: redisUrl, disableClientInfo: true }) as any })))
   const cache = new CustomKeyvAdapter(keyv)
   plugins.push(ApolloServerPluginCacheControl({ defaultMaxAge: defaultCacheMaxAge }))
   plugins.push(responseCachePlugin({ cache }))

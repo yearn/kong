@@ -1,6 +1,14 @@
 import { strict as assert } from 'node:assert'
 import { cacheMGet, cacheMSet, estimateMSetRequestSize, getKeyvClient, lastRefreshHeaders, setLastRefresh, splitPairsForMSet, writeClient } from './cache'
 
+describe('redis clients', () => {
+  it('skip the billed CLIENT SETINFO commands on connect', () => {
+    const keyvStore = getKeyvClient().store as { client: { options?: { disableClientInfo?: boolean } } }
+    assert.equal(writeClient.options?.disableClientInfo, true)
+    assert.equal(keyvStore.client.options?.disableClientInfo, true)
+  })
+})
+
 describe('cacheMGet', () => {
   afterEach(() => vi.restoreAllMocks())
 
