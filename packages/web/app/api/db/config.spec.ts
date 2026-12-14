@@ -21,7 +21,7 @@ describe('postgresOptions', () => {
 
   it('connects directly without the binding', () => {
     assert.equal(inRequest({}, () => postgresOptions(40)).max, 4)
-    assert.equal(inRequest({}, () => postgresOptions(40)).connectionString, undefined)
+    assert.equal('connectionString' in inRequest({}, () => postgresOptions(40)), false)
     assert.equal(postgresOptions(40).max, 40)
   })
 })
