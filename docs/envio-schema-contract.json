@@ -745,6 +745,92 @@
         "debtAdded",
         "debtRatio"
       ]
+    },
+    {
+      "key": "yearn/3/strategy:Transfer",
+      "entity": "Transfer",
+      "address": "vaultAddress",
+      "fields": {
+        "from": "sender",
+        "to": "receiver"
+      },
+      "inputs": [
+        "from",
+        "to",
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:Deposit",
+      "entity": "Deposit",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:Withdraw",
+      "entity": "Withdraw",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "receiver",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Transfer",
+      "entity": "Transfer",
+      "address": "vaultAddress",
+      "fields": {
+        "from": "sender",
+        "to": "receiver"
+      },
+      "inputs": [
+        "from",
+        "to",
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Deposit",
+      "entity": "Deposit",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Withdraw",
+      "entity": "Withdraw",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "receiver",
+        "owner",
+        "assets",
+        "shares"
+      ]
     }
   ],
   "addressEncoding": "EIP-55 via viem.getAddress; exact filter validated against the target schema",

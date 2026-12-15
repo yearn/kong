@@ -205,6 +205,23 @@ describe('envio', function() {
     expect(log.topics[2]).to.equal(pad('0x00', { size: 32 }))
   })
 
+  it('selects aliased entity columns under the ABI input names', async () => {
+    const strategy = '0x0000000000000000000000000000000000000002'
+    const account = '0x0000000000000000000000000000000000000003'
+    const events = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)'])
+    const request = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { Transfer: [{
+        blockNumber: 10, logIndex: 0, blockTimestamp: 200, transactionHash: '0x' + '11'.repeat(32), transactionIndex: 0,
+        from: strategy, to: account, value: '7'
+      }] } }) })
+    vi.stubGlobal('fetch', request)
+    const logs = await fetchEnvioLogs(1, strategy, 1n, 100n, events, 'yearn/3/strategy')
+    expect(JSON.parse(request.mock.calls[1][1].body).query).to.include('from: sender to: receiver value')
+    expect(logs[0].args).to.deep.equal({ from: getAddress(strategy), to: getAddress(account), value: 7n })
+    expect(logs[0].topics[2]).to.equal(pad(getAddress(account), { size: 32 }))
+  })
+
   it('names the row when tx fields are missing', function() {
     const event = abi.find((e: any) => e.name === 'Transfer')
     expect(() => mapEnvioRow({ blockNumber: 100, blockTimestamp: 200, logIndex: 0 }, event, 1, '0x0000000000000000000000000000000000000002'))

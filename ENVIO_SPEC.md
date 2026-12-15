@@ -23,7 +23,7 @@ entries use the latest `fromBlock`, preserving the most restrictive trust bounda
 
 ## Extraction and coverage
 
-- Mapped entities are selected by ABI path and event name. Overloaded events are keyed by name and input types and may add a row filter.
+- Mapped entities are selected by ABI path and event name. Overloaded events are keyed by name and input types and may add a row filter. A mapping may alias entity columns to ABI input names (`from: sender`).
 - Unmapped events are fetched using RPC and merged in block/log order before hooks run.
 - Each mapped event with zero Envio rows is checked against RPC, independently
   of sibling entity results.
@@ -74,9 +74,10 @@ the extractor and fanout and require an explicit integration review when combine
 
 The public deployment `https://indexer.hyperindex.xyz/5a089e4/v1/graphql` was
 introspected on 2026-10-05. `docs/envio-schema-contract.json` records the endpoint,
-introspection digest, indexer checkout revision and 78 supported mapping contracts.
-Every retained entity's selected fields were accepted by live GraphQL queries with `limit: 0`. 49 of the 78 mappings were added on 2026-12-14, after the digest: each was checked against live rows from the same endpoint (field selection, EIP-55 emitter address, `mapEnvioRow` round trip). `yearn/3/roleManager:UpdateDebtAllocator` stays on RPC because its entity stores a lowercased emitter; `yearn/3/vault:RoleStatusChanged` and `yearn/2/vault:StrategyUpdateMinDebtPerHarvest` stay on RPC because the deployment has no rows to check. Address predicates use exact `_eq` against `getAddress(address)`, matching this deployment's EIP-55 storage and permitting btree lookup. Deployments using a different casing require revalidation and a corresponding filter change.
+introspection digest, indexer checkout revision and 84 supported mapping contracts.
+Every retained entity's selected fields were accepted by live GraphQL queries with `limit: 0`. 59 of the 84 mappings were added on 2026-12-14 and 2026-12-15, after the digest: each was checked against live rows from the same endpoint (field selection, EIP-55 emitter address, `mapEnvioRow` round trip). `yearn/3/roleManager:UpdateDebtAllocator` stays on RPC because its entity stores a lowercased emitter; `yearn/3/vault:RoleStatusChanged` and `yearn/2/vault:StrategyUpdateMinDebtPerHarvest` stay on RPC because the deployment has no rows to check. Address predicates use exact `_eq` against `getAddress(address)`, matching this deployment's EIP-55 storage and permitting btree lookup. Deployments using a different casing require revalidation and a corresponding filter change.
 The endpoint was redeployed on 2026-12-14 without Polygon (chains 1, 10, 8453, 42161, 747474, 999, 4663). All 74 selections were re-run against it and resolve; `yearn/3/debtAllocator:UpdateStrategyDebtRatios` was checked on Polygon rows before the redeploy and has no rows on the remaining chains.
+It was redeployed again on 2026-12-15 with yearn-envio `66e908b5`, which stores `Deposit`/`Withdraw` for tokenized strategies and no longer indexes non-Yearn strategies added to v3 vaults. All 84 selections resolve against it and 83 have rows.
 Metadata is `chain_metadata.chain_id/latest_processed_block`, not `_meta`.
 The schema itself exposes no version identifier; the endpoint, digest and observed
 contract identify this target. Revalidate it before configuring a different deployment.

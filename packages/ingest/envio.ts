@@ -81,7 +81,13 @@ export const ENVIO_ENTITIES: Record<string, { entity: string, address: string, w
   'yearn/2/vault:StrategyAdded(address,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyAdded', address: 'vaultAddress' },
   'yearn/2/vault:StrategyAdded(address,uint256,uint256,uint256)': { entity: 'V2StrategyAddedLegacy', address: 'vaultAddress' },
   'yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyReported', address: 'vaultAddress', where: 'legacy: { _eq: false }' },
-  'yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyReported', address: 'vaultAddress', where: 'legacy: { _eq: true }' }
+  'yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyReported', address: 'vaultAddress', where: 'legacy: { _eq: true }' },
+  'yearn/3/strategy:Transfer': { entity: 'Transfer', address: 'vaultAddress', fields: { from: 'sender', to: 'receiver' } },
+  'yearn/3/strategy:Deposit': { entity: 'Deposit', address: 'vaultAddress', fields: { caller: 'sender' } },
+  'yearn/3/strategy:Withdraw': { entity: 'Withdraw', address: 'vaultAddress', fields: { caller: 'sender' } },
+  'yearn/3/tranche/vault:Transfer': { entity: 'Transfer', address: 'vaultAddress', fields: { from: 'sender', to: 'receiver' } },
+  'yearn/3/tranche/vault:Deposit': { entity: 'Deposit', address: 'vaultAddress', fields: { caller: 'sender' } },
+  'yearn/3/tranche/vault:Withdraw': { entity: 'Withdraw', address: 'vaultAddress', fields: { caller: 'sender' } }
 }
 
 const ENVIO_PAGE_SIZE = 1000
