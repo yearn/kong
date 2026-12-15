@@ -14,6 +14,8 @@ vi.mock('lib/cache', () => ({ cache: {
   get: async (key: string) => revoked.get(key), set: async (key: string, value: unknown) => { revoked.set(key, value) }
 } }))
 
+const signature = (event: { name: string, inputs: readonly { type: string }[] }) => `${event.name}(${event.inputs.map(input => input.type).join(',')})`
+
 describe('envio', function() {
   beforeEach(() => { revoked.clear(); vi.stubEnv('ENVIO_CONFIRMED_SOURCES', '[]') })
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
@@ -22,14 +24,40 @@ describe('envio', function() {
     const contract = JSON.parse(readFileSync(path.resolve(__dirname, '../../docs/envio-schema-contract.json'), 'utf8'))
     expect(Object.keys(ENVIO_ENTITIES).sort()).to.deep.equal(contract.mappings.map((entry: { key: string }) => entry.key).sort())
     for (const entry of contract.mappings) {
-      expect(ENVIO_ENTITIES[entry.key]).to.deep.equal({ entity: entry.entity, address: entry.address })
-      const [abiPath, eventName] = entry.key.split(':')
-      const event = abiutil.events(await abiutil.load(abiPath)).find(event => event.name === eventName)!
-      expect(event.inputs.map(input => input.name)).to.deep.equal(entry.inputs)
+      const { key, inputs, ...mapping } = entry
+      expect(ENVIO_ENTITIES[key]).to.deep.equal(mapping)
+      const [abiPath, eventKey] = key.split(':')
+      const event = abiutil.events(await abiutil.load(abiPath)).find(event => [event.name, signature(event)].includes(eventKey))!
+      expect(event.inputs.map(input => input.name)).to.deep.equal(inputs)
     }
-    const unsupported = partitionEnvioEvents('yearn/2/vault', abi.filter(event => ['StrategyAdded', 'StrategyReported'].includes('name' in event ? event.name : '')))
-    expect(unsupported.mapped).to.have.length(0)
-    expect(contract.overloadEvidence.every((entry: { nullable: boolean, handling: string }) => !entry.nullable && entry.handling.includes('RPC'))).to.equal(true)
+  })
+
+  it('maps each overload of an event to its own entity or filter', () => {
+    const overloads = abi.filter(event => ['StrategyAdded', 'StrategyReported'].includes('name' in event ? event.name : ''))
+    const { mapped, unmapped } = partitionEnvioEvents('yearn/2/vault', overloads)
+    expect(unmapped).to.have.length(0)
+    const targets = mapped.map(event => ENVIO_ENTITIES[`yearn/2/vault:${signature(event)}`]).map(({ entity, where }) => `${entity} ${where}`)
+    expect(new Set(targets).size).to.equal(4)
+  })
+
+  it('queries overloads separately and keeps their selectors apart', async () => {
+    const vault = '0x0000000000000000000000000000000000000002'
+    const events = abi.filter(event => 'name' in event && event.name === 'StrategyReported')
+    const row = (blockNumber: number, extra: object) => ({
+      blockNumber, logIndex: 0, blockTimestamp: 200, transactionHash: '0x' + '11'.repeat(32), transactionIndex: 0,
+      strategy: vault, gain: '1', loss: '0', totalGain: '1', totalLoss: '0', totalDebt: '5', debtAdded: '0', debtRatio: '100', ...extra
+    })
+    const request = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
+      .mockImplementation(async (_url: string, init: { body: string }) => ({
+        ok: true,
+        json: async () => ({ data: { V2StrategyReported: JSON.parse(init.body).query.includes('legacy: { _eq: true }') ? [row(10, {})] : [row(11, { debtPaid: '2' })] } })
+      }))
+    vi.stubGlobal('fetch', request)
+    const logs = await fetchEnvioLogs(1, vault, 1n, 100n, events, 'yearn/2/vault')
+    expect(request.mock.calls.slice(1).map(call => /legacy: \{ _eq: (\w+) \}/.exec(JSON.parse(call[1].body).query)![1]).sort()).to.deep.equal(['false', 'true'])
+    const [legacy, modern] = [false, true].map(has => events.find(event => event.inputs.some(input => input.name === 'debtPaid') === has)!)
+    expect(logs.map(log => log.topics[0])).to.deep.equal([toEventSelector(legacy), toEventSelector(modern)])
   })
 
   it('retains revocation until the same source is independently reconfirmed', async () => {

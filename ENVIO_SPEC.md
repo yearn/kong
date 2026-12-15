@@ -15,7 +15,7 @@ Set `USE_ENVIO=true`, `ENVIO_CHAINS`, `ENVIO_GRAPHQL_URL`, and
 
 This is the JSON value of `ENVIO_CONFIRMED_SOURCES` (default `[]`). The example
 address is a placeholder. Confirm each entry only after checking that Envio indexes
-that contract and every mapped event from `fromBlock`, for every mapped event. Unmapped overloads remain on RPC.
+that contract and every mapped event from `fromBlock`, for every mapped event. Unmapped events remain on RPC.
 A chain's progress block alone does not prove per-contract historical coverage.
 Newly discovered contracts and ranges before a confirmed start block use RPC.
 Malformed coverage configuration fails the job before any coverage write. Duplicate
@@ -23,7 +23,7 @@ entries use the latest `fromBlock`, preserving the most restrictive trust bounda
 
 ## Extraction and coverage
 
-- Mapped entities are selected by ABI path and event name. Ambiguous V2 overloads stay on RPC.
+- Mapped entities are selected by ABI path and event name. Overloaded events are keyed by name and input types and may add a row filter.
 - Unmapped events are fetched using RPC and merged in block/log order before hooks run.
 - Each mapped event with zero Envio rows is checked against RPC, independently
   of sibling entity results.
@@ -74,14 +74,14 @@ the extractor and fanout and require an explicit integration review when combine
 
 The public deployment `https://indexer.hyperindex.xyz/5a089e4/v1/graphql` was
 introspected on 2026-10-05. `docs/envio-schema-contract.json` records the endpoint,
-introspection digest, indexer checkout revision and 74 supported mapping contracts.
-Every retained entity's selected fields were accepted by live GraphQL queries with `limit: 0`. 49 of the 74 mappings were added on 2026-12-14, after the digest: each was checked against live rows from the same endpoint (field selection, EIP-55 emitter address, `mapEnvioRow` round trip). `yearn/3/roleManager:UpdateDebtAllocator` stays on RPC because its entity stores a lowercased emitter; `yearn/3/vault:RoleStatusChanged` and `yearn/2/vault:StrategyUpdateMinDebtPerHarvest` stay on RPC because the deployment has no rows to check. Address predicates use exact `_eq` against `getAddress(address)`, matching this deployment's EIP-55 storage and permitting btree lookup. Deployments using a different casing require revalidation and a corresponding filter change.
+introspection digest, indexer checkout revision and 78 supported mapping contracts.
+Every retained entity's selected fields were accepted by live GraphQL queries with `limit: 0`. 49 of the 78 mappings were added on 2026-12-14, after the digest: each was checked against live rows from the same endpoint (field selection, EIP-55 emitter address, `mapEnvioRow` round trip). `yearn/3/roleManager:UpdateDebtAllocator` stays on RPC because its entity stores a lowercased emitter; `yearn/3/vault:RoleStatusChanged` and `yearn/2/vault:StrategyUpdateMinDebtPerHarvest` stay on RPC because the deployment has no rows to check. Address predicates use exact `_eq` against `getAddress(address)`, matching this deployment's EIP-55 storage and permitting btree lookup. Deployments using a different casing require revalidation and a corresponding filter change.
 The endpoint was redeployed on 2026-12-14 without Polygon (chains 1, 10, 8453, 42161, 747474, 999, 4663). All 74 selections were re-run against it and resolve; `yearn/3/debtAllocator:UpdateStrategyDebtRatios` was checked on Polygon rows before the redeploy and has no rows on the remaining chains.
 Metadata is `chain_metadata.chain_id/latest_processed_block`, not `_meta`.
 The schema itself exposes no version identifier; the endpoint, digest and observed
 contract identify this target. Revalidate it before configuring a different deployment.
 
-Both V2 `StrategyAdded` and `StrategyReported` overloads are RPC-only. The target lacks `rateLimit`; `minDebtPerHarvest` and `debtPaid` are non-nullable. The indexer writer mixes modern and legacy reports in one entity and fabricates `debtPaid=0` for legacy rows. The contract records these writer sets and nullability; Kong uses no SQL nullability predicate to distinguish overloads. `yearn/3/registry2` has no `NewEndorsedVault` in Kong's ABI and is
-also excluded from that mapping. These removals preserve the RPC event path.
+Both V2 `StrategyAdded` and `StrategyReported` overloads are mapped since yearn-envio `38469ce6`. The `StrategyAdded` overloads have separate entities (`V2StrategyAdded`, `V2StrategyAddedLegacy`). The `StrategyReported` overloads share `V2StrategyReported` and are selected by its non-null `legacy` flag; legacy rows carry a fabricated `debtPaid=0` that Kong does not select. Checked against RPC on three mainnet vaults on 2026-12-14: 468 logs, 0 mismatches. `yearn/3/registry2` has no `NewEndorsedVault` in Kong's ABI and is
+excluded from that mapping, which preserves its RPC event path.
 Schema verification establishes field compatibility, not per-source historical
 completeness; `ENVIO_CONFIRMED_SOURCES` still requires independent parity checks.

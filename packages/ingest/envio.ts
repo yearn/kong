@@ -3,7 +3,7 @@ import { EvmLog, EvmLogSchema } from 'lib/types'
 import { encodeAbiParameters, encodeEventTopics, getAddress } from 'viem'
 import { z } from 'zod'
 
-export const ENVIO_ENTITIES: Record<string, { entity: string, address: string }> = {
+export const ENVIO_ENTITIES: Record<string, { entity: string, address: string, where?: string, fields?: Record<string, string> }> = {
   'yearn/2/registry:NewVault': { entity: 'V2RegistryNewVault', address: 'registryAddress' },
   'yearn/2/registry:NewExperimentalVault': { entity: 'V2RegistryNewExperimentalVault', address: 'registryAddress' },
   'yearn/2/registry2:NewVault': { entity: 'V2Registry2NewVault', address: 'registryAddress' },
@@ -77,13 +77,18 @@ export const ENVIO_ENTITIES: Record<string, { entity: string, address: string }>
   'yearn/2/vault:StrategyRemovedFromQueue': { entity: 'V2StrategyRemovedFromQueue', address: 'vaultAddress' },
   'yearn/2/vault:StrategyAddedToQueue': { entity: 'V2StrategyAddedToQueue', address: 'vaultAddress' },
   'yearn/2/vault:NewPendingGovernance': { entity: 'V2NewPendingGovernance', address: 'vaultAddress' },
-  'yearn/staking/registry/veyfi:Register': { entity: 'VeyfiGaugeRegistered', address: 'registryAddress' }
+  'yearn/staking/registry/veyfi:Register': { entity: 'VeyfiGaugeRegistered', address: 'registryAddress' },
+  'yearn/2/vault:StrategyAdded(address,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyAdded', address: 'vaultAddress' },
+  'yearn/2/vault:StrategyAdded(address,uint256,uint256,uint256)': { entity: 'V2StrategyAddedLegacy', address: 'vaultAddress' },
+  'yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyReported', address: 'vaultAddress', where: 'legacy: { _eq: false }' },
+  'yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256)': { entity: 'V2StrategyReported', address: 'vaultAddress', where: 'legacy: { _eq: true }' }
 }
 
 const ENVIO_PAGE_SIZE = 1000
 
 function mappingFor(abiPath: string, event: any) {
-  return ENVIO_ENTITIES[`${abiPath}:${event.name}`]
+  return ENVIO_ENTITIES[`${abiPath}:${event.name}(${event.inputs.map((input: any) => input.type).join(',')})`]
+    ?? ENVIO_ENTITIES[`${abiPath}:${event.name}`]
 }
 
 export function partitionEnvioEvents(abiPath: string, events: readonly any[]) {
@@ -213,17 +218,15 @@ export async function fetchEnvioLogs(
   if (to > progress) throw new EnvioLagError(chainId, to, progress)
 
   const logs: EvmLog[] = []
-  for (const [key, { entity, address: addressField }] of Object.entries(ENVIO_ENTITIES)) {
-    const [path, eventName] = key.split(':')
-    if (path !== abiPath) continue
-    const event = events.find(e => e.name === eventName)
-    if (!event) continue
+  for (const event of events) {
+    const { entity, address: addressField, where = '', fields = {} } = mappingFor(abiPath, event)
 
     const query = `query ($chainId: Int!, $address: String!, $to: Int!, $block: Int!, $logIndex: Int!) {
       ${entity}(
         where: {
           chainId: { _eq: $chainId }
           ${addressField}: { _eq: $address }
+          ${where}
           blockNumber: { _lte: $to }
           _or: [
             { blockNumber: { _gt: $block } }
@@ -233,7 +236,7 @@ export async function fetchEnvioLogs(
         order_by: [{ blockNumber: asc }, { logIndex: asc }]
         limit: ${ENVIO_PAGE_SIZE}
       ) {
-        blockNumber blockTimestamp transactionHash transactionIndex logIndex ${event.inputs.map((input: any) => input.name).join(' ')}
+        blockNumber blockTimestamp transactionHash transactionIndex logIndex ${event.inputs.map((input: any) => fields[input.name] ? `${input.name}: ${fields[input.name]}` : input.name).join(' ')}
       }
     }`
     let cursor = { block: Number(from), logIndex: -1 }
