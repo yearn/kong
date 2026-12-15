@@ -167,6 +167,16 @@ describe('envio', function() {
     expect(() => EvmLogSchema.parse(log)).not.to.throw()
   })
 
+  it('encodes zero-valued indexed arguments as topics', function() {
+    const event = parseAbi(['event RoleSet(address indexed account, uint256 indexed role)'])[0]
+    const log = mapEnvioRow({
+      blockNumber: 100, blockTimestamp: 200, logIndex: 0,
+      transactionHash: '0x' + '11'.repeat(32), transactionIndex: 4,
+      account: '0x0000000000000000000000000000000000000001', role: '0'
+    }, event, 1, '0x0000000000000000000000000000000000000002')
+    expect(log.topics[2]).to.equal(pad('0x00', { size: 32 }))
+  })
+
   it('names the row when tx fields are missing', function() {
     const event = abi.find((e: any) => e.name === 'Transfer')
     expect(() => mapEnvioRow({ blockNumber: 100, blockTimestamp: 200, logIndex: 0 }, event, 1, '0x0000000000000000000000000000000000000002'))

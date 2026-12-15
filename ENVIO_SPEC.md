@@ -76,6 +76,7 @@ The public deployment `https://indexer.hyperindex.xyz/5a089e4/v1/graphql` was
 introspected on 2026-10-05. `docs/envio-schema-contract.json` records the endpoint,
 introspection digest, indexer checkout revision and 74 supported mapping contracts.
 Every retained entity's selected fields were accepted by live GraphQL queries with `limit: 0`. 49 of the 74 mappings were added on 2026-12-14, after the digest: each was checked against live rows from the same endpoint (field selection, EIP-55 emitter address, `mapEnvioRow` round trip). `yearn/3/roleManager:UpdateDebtAllocator` stays on RPC because its entity stores a lowercased emitter; `yearn/3/vault:RoleStatusChanged` and `yearn/2/vault:StrategyUpdateMinDebtPerHarvest` stay on RPC because the deployment has no rows to check. Address predicates use exact `_eq` against `getAddress(address)`, matching this deployment's EIP-55 storage and permitting btree lookup. Deployments using a different casing require revalidation and a corresponding filter change.
+The endpoint was redeployed on 2026-12-14 without Polygon (chains 1, 10, 8453, 42161, 747474, 999, 4663). All 74 selections were re-run against it and resolve; `yearn/3/debtAllocator:UpdateStrategyDebtRatios` was checked on Polygon rows before the redeploy and has no rows on the remaining chains.
 Metadata is `chain_metadata.chain_id/latest_processed_block`, not `_meta`.
 The schema itself exposes no version identifier; the endpoint, digest and observed
 contract identify this target. Revalidate it before configuring a different deployment.

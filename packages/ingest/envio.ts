@@ -1,6 +1,6 @@
 import { cache } from 'lib/cache'
 import { EvmLog, EvmLogSchema } from 'lib/types'
-import { encodeEventTopics, getAddress } from 'viem'
+import { encodeAbiParameters, encodeEventTopics, getAddress } from 'viem'
 import { z } from 'zod'
 
 export const ENVIO_ENTITIES: Record<string, { entity: string, address: string }> = {
@@ -258,10 +258,10 @@ export function mapEnvioRow(row: any, event: any, chainId: number, address: `0x$
     throw new Error(`Envio row missing tx fields: ${event.name} ${chainId} ${address} ${row.blockNumber}:${row.logIndex}`)
   }
   const args = Object.fromEntries(event.inputs.map((input: any) => [input.name, coerceValue(row[input.name], input.type)]))
-  const indexedArgs = Object.fromEntries(event.inputs
-    .filter((input: any) => input.indexed)
-    .map((input: any) => [input.name, args[input.name]]))
+  const indexed = event.inputs.filter((input: any) => input.indexed)
+  const indexedArgs = Object.fromEntries(indexed.map((input: any) => [input.name, args[input.name]]))
   const topics = encodeEventTopics({ abi: [event], eventName: event.name, args: indexedArgs } as any)
+    .map((topic, i) => topic ?? encodeAbiParameters([indexed[i - 1]], [args[indexed[i - 1].name]]))
 
   return EvmLogSchema.parse({
     chainId,
