@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toEventSelector } from 'viem'
 
-const { mqAdd, getLogs, fetchEnvioLogs, covered, invalidate, hook } = vi.hoisted(() => ({
-  mqAdd: vi.fn(), getLogs: vi.fn(), fetchEnvioLogs: vi.fn(), covered: vi.fn(), invalidate: vi.fn(), hook: vi.fn(async () => ({}))
+const { mqAdd, getLogs, fetchEnvioLogs, covered, invalidate, partition, hook } = vi.hoisted(() => ({
+  mqAdd: vi.fn(), getLogs: vi.fn(), fetchEnvioLogs: vi.fn(), covered: vi.fn(), invalidate: vi.fn(), partition: vi.fn(), hook: vi.fn(async () => ({}))
 }))
 vi.mock('lib', () => ({ mq: { add: mqAdd, job: { load: { evmlog: {} } }, LOWEST_PRIORITY: 0 } }))
 vi.mock('lib/blocks', () => ({ getBlockTime: vi.fn(async () => 1n), getDefaultStartBlockNumber: vi.fn(async () => 0n) }))
@@ -10,9 +10,11 @@ vi.mock('../rpcs', () => ({ rpcs: { next: () => ({ getLogs }) } }))
 vi.mock('../db', () => ({ default: { query: vi.fn() } }))
 vi.mock('../abis/yearn/lib', () => ({ safeFetchOrExtractDecimals: vi.fn(async () => ({ success: false })) }))
 vi.mock('../abis', () => ({ requireHooks: async () => () => [{ module: { topics: [signature], default: hook } }] }))
-vi.mock('../envio', async importOriginal => ({
-  ...await importOriginal<typeof import('../envio')>(), fetchEnvioLogs, isEnvioSourceTrusted: covered, invalidateEnvioSource: invalidate
-}))
+vi.mock('../envio', async importOriginal => {
+  const original = await importOriginal<typeof import('../envio')>()
+  partition.mockImplementation(original.partitionEnvioEvents)
+  return { ...original, fetchEnvioLogs, isEnvioSourceTrusted: covered, invalidateEnvioSource: invalidate, partitionEnvioEvents: partition }
+})
 
 import { EvmLogsExtractor } from './evmlogs'
 import { EnvioLagError } from '../envio'
@@ -24,7 +26,50 @@ const log = { address, eventName: 'StrategyChanged', topics: [signature], args: 
   blockNumber: 1n, blockTime: 1n, logIndex: 1, transactionHash: '0x01', transactionIndex: 0 }
 
 describe('Envio extraction coverage', () => {
-  beforeEach(() => { vi.clearAllMocks(); covered.mockReturnValue(true); invalidate.mockResolvedValue(undefined); getLogs.mockResolvedValue([]) })
+  beforeEach(() => {
+    vi.clearAllMocks(); covered.mockReturnValue(true); invalidate.mockResolvedValue(undefined); getLogs.mockResolvedValue([])
+    vi.stubEnv('ENVIO_AUDIT_RATE', '0')
+  })
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('skips RPC for an unaudited chunk whose events are all mapped', async () => {
+    partition.mockImplementationOnce((_abiPath: string, events: unknown[]) => ({ mapped: events, unmapped: [] }))
+    fetchEnvioLogs.mockResolvedValue([log])
+    await new EvmLogsExtractor().extract(job)
+    expect(getLogs).not.toHaveBeenCalled()
+    expect(mqAdd.mock.calls[0][1].batch).toHaveLength(1)
+  })
+
+  it('catches a partially indexed event only when the chunk is audited', async () => {
+    const missed = { ...log, blockNumber: 2n, logIndex: 5 }
+    fetchEnvioLogs.mockResolvedValue([log])
+    getLogs.mockImplementation(async ({ events }: { events: never[] }) =>
+      events.map(event => toEventSelector(event)).includes(signature) ? [log, missed] : [])
+    await new EvmLogsExtractor().extract(job)
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(mqAdd.mock.calls[0][1].batch).toHaveLength(1)
+
+    vi.stubEnv('ENVIO_AUDIT_RATE', '1')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await new EvmLogsExtractor().extract(job)
+      expect(invalidate).toHaveBeenCalledWith(1, address, job.abiPath)
+      expect(warning).toHaveBeenCalledWith('ENVIO_RPC_MISMATCH', expect.objectContaining({ audit: true }))
+      expect(mqAdd.mock.calls[1][1].batch.map((row: { logIndex: number }) => row.logIndex)).toEqual([1, 5])
+    } finally { warning.mockRestore() }
+  })
+
+  it('keeps Envio rows and adds only unmapped RPC logs when an audit passes', async () => {
+    vi.stubEnv('ENVIO_AUDIT_RATE', '1')
+    const roleStatus = { ...log, eventName: 'RoleStatusChanged', logIndex: 2,
+      topics: [toEventSelector('event RoleStatusChanged(uint256 indexed role, uint256 indexed status)')] }
+    fetchEnvioLogs.mockResolvedValue([log])
+    getLogs.mockResolvedValue([{ ...log, blockTime: undefined }, roleStatus])
+    await new EvmLogsExtractor().extract(job)
+    expect(invalidate).not.toHaveBeenCalled()
+    expect(getLogs).toHaveBeenCalledOnce()
+    expect(mqAdd.mock.calls[0][1].batch.map((row: { logIndex: number }) => row.logIndex)).toEqual([1, 2])
+  })
 
   it('fetches unmapped ABI events from RPC alongside Envio events', async () => {
     fetchEnvioLogs.mockResolvedValue([log])
@@ -50,7 +95,7 @@ describe('Envio extraction coverage', () => {
     getLogs.mockResolvedValue([log])
     await new EvmLogsExtractor().extract(job)
     expect(getLogs.mock.calls[0][0].events.map((event: never) => toEventSelector(event))).toContain(signature)
-    expect(warning).toHaveBeenCalledWith('ENVIO_EMPTY_RPC_MISMATCH', expect.any(Object))
+    expect(warning).toHaveBeenCalledWith('ENVIO_RPC_MISMATCH', expect.any(Object))
     warning.mockRestore()
     expect(mqAdd.mock.calls[0][1].batch).toHaveLength(1)
   })
@@ -82,7 +127,7 @@ describe('Envio extraction coverage', () => {
     try {
       await new EvmLogsExtractor().extract(job)
       expect(getLogs.mock.calls[0][0].events.map((event: never) => toEventSelector(event))).toContain(depositSignature)
-      expect(warning).toHaveBeenCalledWith('ENVIO_EMPTY_RPC_MISMATCH', expect.any(Object))
+      expect(warning).toHaveBeenCalledWith('ENVIO_RPC_MISMATCH', expect.any(Object))
       expect(getLogs.mock.calls[1][0].events.map((event: never) => toEventSelector(event))).toContain(signature)
       expect(mqAdd.mock.calls[0][1].batch.map((row: { logIndex: number }) => row.logIndex)).toEqual([1, 2])
     } finally { warning.mockRestore() }
@@ -104,7 +149,7 @@ describe('Envio extraction coverage', () => {
     expect(hook).toHaveBeenCalledWith(1, address, expect.objectContaining({ blockTime: 1n }))
   })
 
-  it('uses only RPC for unconfirmed sources', async () => {
+  it('uses only RPC for sources Envio is not trusted for', async () => {
     covered.mockReturnValue(false)
     await new EvmLogsExtractor().extract(job)
     expect(fetchEnvioLogs).not.toHaveBeenCalled()

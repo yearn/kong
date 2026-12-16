@@ -1,7 +1,6 @@
 import { cache } from 'lib/cache'
 import { EvmLog, EvmLogSchema } from 'lib/types'
 import { encodeAbiParameters, encodeEventTopics, getAddress } from 'viem'
-import { z } from 'zod'
 
 export const ENVIO_ENTITIES: Record<string, { entity: string, address: string, where?: string, fields?: Record<string, string> }> = {
   'yearn/2/registry:NewVault': { entity: 'V2RegistryNewVault', address: 'registryAddress' },
@@ -112,61 +111,51 @@ export function useEnvio(chainId: number): boolean {
     .includes(chainId)
 }
 
-const CoverageSchema = z.object({
-  chainId: z.number().int().positive(),
-  address: z.string().transform(value => getAddress(value)),
-  abiPath: z.string(),
-  fromBlock: z.bigint({ coerce: true }).nonnegative(),
-  confirmationId: z.string().min(1).default('initial')
-}).array()
-
-let coverageConfig: string | undefined
-let coverageBySource = new Map<string, { fromBlock: bigint, confirmationId: string }>()
-
-function sourceKey(chainId: number, address: string, abiPath: string) {
-  return `${chainId}:${address.toLowerCase()}:${abiPath}`
+// Envio contract whose handlers write an ABI's mapped entities. ABIs without an
+// entry (registries, factories, debt allocators) stay on RPC.
+export const ENVIO_CONTRACTS: Record<string, string> = {
+  'yearn/2/vault': 'YearnV2Vault',
+  'yearn/2/strategy': 'YearnV2Strategy',
+  'yearn/3/vault': 'YearnV3Vault',
+  'yearn/3/strategy': 'YearnV3Strategy',
+  'yearn/3/tranche/vault': 'YearnV3Strategy',
+  'yearn/3/roleManager': 'YearnV3RoleManager'
 }
 
-// Validate/checksum once per configuration, then use constant-time source lookups.
-export function envioSourceStart(chainId: number, address: `0x${string}`, abiPath: string) {
-  if (!useEnvio(chainId)) return undefined
-  const config = process.env.ENVIO_CONFIRMED_SOURCES || '[]'
-  if (config !== coverageConfig) {
-    const coverage = CoverageSchema.parse(JSON.parse(config))
-    const next = new Map<string, { fromBlock: bigint, confirmationId: string }>()
-    for (const source of coverage) {
-      const key = sourceKey(source.chainId, source.address, source.abiPath)
-      const previous = next.get(key)
-      if (previous && previous.confirmationId !== source.confirmationId) throw new Error(`Conflicting Envio confirmation ids: ${key}`)
-      next.set(key, previous === undefined || source.fromBlock > previous.fromBlock ? source : previous)
-    }
-    coverageBySource = next
-    coverageConfig = config
-  }
-  return coverageBySource.get(sourceKey(chainId, address, abiPath))?.fromBlock
-}
-
-// Chain progress alone does not prove a contract's historical coverage.
-export function isEnvioSourceCovered(chainId: number, address: `0x${string}`, abiPath: string, from: bigint) {
-  const start = envioSourceStart(chainId, address, abiPath)
-  return start !== undefined && start <= from
+// Envio watches a discovered contract from its registering event and never
+// backfills, so chain progress alone does not prove a contract's history.
+export async function envioWatchedFrom(chainId: number, address: `0x${string}`, abiPath: string): Promise<bigint | undefined> {
+  const contract = ENVIO_CONTRACTS[abiPath]
+  if (!contract || !useEnvio(chainId)) return undefined
+  const id = `${chainId}_${contract}_${getAddress(address)}`
+  const block = await cache.wrap(`envioWatchedFrom:${id}`, async () => {
+    const response = await gql('query ($id: String!) { WatchedContract_by_pk(id: $id) { registrationBlock } }', { id })
+    return Number(response.data?.WatchedContract_by_pk?.registrationBlock ?? -1)
+  }, 3_600_000)
+  return block < 0 ? undefined : BigInt(block)
 }
 
 function revocationKey(chainId: number, address: `0x${string}`, abiPath: string) {
-  envioSourceStart(chainId, address, abiPath)
-  const source = coverageBySource.get(sourceKey(chainId, address, abiPath))
-  if (!source) throw new Error('Cannot revoke an unconfirmed Envio source')
-  return `envioSourceInvalid:${sourceKey(chainId, address, abiPath)}:${source.confirmationId}`
+  return `envioSourceInvalid:${chainId}:${address.toLowerCase()}:${abiPath}`
 }
 
+// Events in the registering block may precede the registration, so trust
+// starts on the block after it.
 export async function isEnvioSourceTrusted(chainId: number, address: `0x${string}`, abiPath: string, from: bigint) {
-  if (!isEnvioSourceCovered(chainId, address, abiPath, from) || !cache.ready) return false
+  if (!cache.ready) return false
+  try {
+    const watchedFrom = await envioWatchedFrom(chainId, address, abiPath)
+    if (watchedFrom === undefined || watchedFrom >= from) return false
+  } catch (error) {
+    console.warn('ENVIO_RPC_FALLBACK', { chainId, address, abiPath, from: String(from), phase: 'coverage', error })
+    return false
+  }
   return !await cache.get(revocationKey(chainId, address, abiPath))
 }
 
 export async function invalidateEnvioSource(chainId: number, address: `0x${string}`, abiPath: string) {
   if (!cache.ready) throw new Error('Envio revocation cache unavailable')
-  // TTL 0 persists in Redis until independently reconfirmed with a new id.
+  // TTL 0 persists in Redis until the key is deleted.
   await cache.set(revocationKey(chainId, address, abiPath), true, 0)
 }
 
