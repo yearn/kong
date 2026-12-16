@@ -63,24 +63,29 @@ export class EvmLogsExtractor {
             }
             return await rpcs.next(chainId, from).getLogs({ address, events, fromBlock: from, toBlock: to })
           }
-          // Entity coverage is narrower than an ABI. Never credit missing events
-          // as fetched, and verify empty entity results against RPC.
+          // Unmapped events always need RPC. A call that happens anyway also
+          // rechecks mapped events Envio returned no rows for; a sampled audit
+          // rechecks every mapped event.
+          const selectors = (list: readonly any[]) => new Set<string>(list.map(event => toEventSelector(event)))
           const present = new Set(envioLogs.map(log => log.topics[0]))
-          const emptyMapped = mapped.map(event => ({ event, signature: toEventSelector(event) })).filter(({ signature }) => !present.has(signature))
-          const emptySignatures = new Set(emptyMapped.map(({ signature }) => signature))
-          const rpcEvents = [...unmapped, ...emptyMapped.map(({ event }) => event)]
+          const audit = Math.random() < Number(process.env.ENVIO_AUDIT_RATE ?? 0.05)
+          const rechecked = selectors(audit ? mapped : unmapped.length ? mapped.filter(event => !present.has(toEventSelector(event))) : [])
+          const rpcEvents = events.filter(event => unmapped.includes(event) || rechecked.has(toEventSelector(event)))
           const rpcLogs = rpcEvents.length ? await rpcs.next(chainId, from).getLogs({
             address, events: rpcEvents, fromBlock: from, toBlock: to
           }) : []
-          if (emptyMapped.length && rpcLogs.some(log => log.topics[0] !== undefined && emptySignatures.has(log.topics[0]))) {
+          const position = (log: { blockNumber?: bigint | null, logIndex?: number | null }) => `${log.blockNumber}:${log.logIndex}`
+          const expected = rpcLogs.filter(log => log.topics[0] !== undefined && rechecked.has(log.topics[0]))
+          const actual = new Set(envioLogs.filter(log => rechecked.has(log.topics[0])).map(position))
+          if (expected.length !== actual.size || expected.some(log => !actual.has(position(log)))) {
             await invalidateEnvioSource(chainId, address, abiPath)
-            console.warn('ENVIO_EMPTY_RPC_MISMATCH', { chainId, address, abiPath, from: String(from), to: String(to) })
+            console.warn('ENVIO_RPC_MISMATCH', { chainId, address, abiPath, from: String(from), to: String(to), audit })
             // Once parity is disproven, no rows from this source can credit the
             // current chunk. Persist revocation first, then rebuild entirely by RPC.
             return await rpcs.next(chainId, from).getLogs({ address, events, fromBlock: from, toBlock: to })
           }
           source = 'envio'
-          return [...envioLogs, ...rpcLogs].sort((a, b) =>
+          return [...envioLogs, ...rpcLogs.filter(log => log.topics[0] === undefined || !rechecked.has(log.topics[0]))].sort((a, b) =>
             Number((a.blockNumber ?? 0n) - (b.blockNumber ?? 0n)) || (a.logIndex ?? 0) - (b.logIndex ?? 0))
         }
 

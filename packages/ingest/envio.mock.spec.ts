@@ -6,7 +6,7 @@ import path from 'node:path'
 import abiutil from './abiutil'
 import { EvmLogSchema } from 'lib/types'
 import abi from './abis/yearn/2/vault/abi'
-import { fetchEnvioLogs, isEnvioSourceCovered, mapEnvioRow, partitionEnvioEvents, useEnvio, ENVIO_ENTITIES, isEnvioSourceTrusted, invalidateEnvioSource } from './envio'
+import { fetchEnvioLogs, mapEnvioRow, partitionEnvioEvents, useEnvio, ENVIO_ENTITIES, isEnvioSourceTrusted, invalidateEnvioSource } from './envio'
 
 const { revoked } = vi.hoisted(() => ({ revoked: new Map<string, unknown>() }))
 vi.mock('lib/cache', () => ({ cache: {
@@ -17,7 +17,7 @@ vi.mock('lib/cache', () => ({ cache: {
 const signature = (event: { name: string, inputs: readonly { type: string }[] }) => `${event.name}(${event.inputs.map(input => input.type).join(',')})`
 
 describe('envio', function() {
-  beforeEach(() => { revoked.clear(); vi.stubEnv('ENVIO_CONFIRMED_SOURCES', '[]') })
+  beforeEach(() => { revoked.clear() })
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
   it('matches every mapping and ABI input against the verified schema contract', async () => {
@@ -60,58 +60,57 @@ describe('envio', function() {
     expect(logs.map(log => log.topics[0])).to.deep.equal([toEventSelector(legacy), toEventSelector(modern)])
   })
 
-  it('retains revocation until the same source is independently reconfirmed', async () => {
+  const watched = (registrationBlock?: number) => {
+    const request = vi.fn(async (_url: string, _init: { body: string }) => ({ ok: true, json: async () => ({
+      data: { WatchedContract_by_pk: registrationBlock === undefined ? null : { registrationBlock } }
+    }) }))
+    vi.stubGlobal('fetch', request)
     vi.stubEnv('USE_ENVIO', 'true'); vi.stubEnv('ENVIO_CHAINS', '1')
-    const source = { chainId: 1, address: '0x0000000000000000000000000000000000000002', abiPath: 'yearn/3/vault', fromBlock: '1', confirmationId: 'first' }
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([source]))
-    expect(await isEnvioSourceTrusted(1, source.address as `0x${string}`, source.abiPath, 1n)).to.equal(true)
-    await invalidateEnvioSource(1, source.address as `0x${string}`, source.abiPath)
-    expect(await isEnvioSourceTrusted(1, source.address as `0x${string}`, source.abiPath, 2n)).to.equal(false)
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([source, { ...source, address: '0x0000000000000000000000000000000000000003' }]))
-    expect(await isEnvioSourceTrusted(1, source.address as `0x${string}`, source.abiPath, 2n)).to.equal(false)
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([{ ...source, confirmationId: 'revalidated' }]))
-    expect(await isEnvioSourceTrusted(1, source.address as `0x${string}`, source.abiPath, 2n)).to.equal(true)
+    return request
+  }
+  const vault = '0x0eD92e4225126578791303BF579F2853e7Fdca6B' as `0x${string}`
+
+  it('trusts a contract only after the block Envio registered it', async () => {
+    const request = watched(100)
+    expect(await isEnvioSourceTrusted(1, vault.toLowerCase() as `0x${string}`, 'yearn/3/vault', 99n)).to.equal(false)
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 100n)).to.equal(false)
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(true)
+    expect(JSON.parse(request.mock.calls[0][1].body).variables).to.deep.equal({ id: `1_YearnV3Vault_${vault}` })
   })
 
-  it('requires confirmed source history, including its earliest indexed block', () => {
-    vi.stubEnv('USE_ENVIO', 'true')
-    vi.stubEnv('ENVIO_CHAINS', '1')
-    const address = '0x0000000000000000000000000000000000000002'
-    expect(isEnvioSourceCovered(1, address, 'yearn/2/vault', 100n)).to.equal(false)
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([{ chainId: 1, address, abiPath: 'yearn/2/vault', fromBlock: '100' }]))
-    expect(isEnvioSourceCovered(1, address, 'yearn/2/vault', 100n)).to.equal(true)
-    expect(isEnvioSourceCovered(1, address, 'yearn/2/vault', 99n)).to.equal(false)
-    expect(isEnvioSourceCovered(1, address, 'yearn/3/vault', 100n)).to.equal(false)
+  it('looks a contract up under the Envio contract that writes its ABI', async () => {
+    const request = watched(100)
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/2/vault', 101n)).to.equal(true)
+    expect(JSON.parse(request.mock.calls[0][1].body).variables).to.deep.equal({ id: `1_YearnV2Vault_${vault}` })
   })
 
-  it('parses a confirmed-source list once across repeated job lookups', () => {
-    vi.stubEnv('USE_ENVIO', 'true')
-    vi.stubEnv('ENVIO_CHAINS', '1')
-    const address = '0x0000000000000000000000000000000000000003'
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([{ chainId: 1, address, abiPath: 'yearn/2/vault', fromBlock: '1' }]))
-    const parse = vi.spyOn(JSON, 'parse')
+  it('keeps contracts Envio is not watching on RPC', async () => {
+    watched()
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(false)
+  })
+
+  it('keeps ABIs without a watched Envio contract on RPC without asking Envio', async () => {
+    const request = watched(100)
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/registry', 101n)).to.equal(false)
+    vexpect(request).not.toHaveBeenCalled()
+  })
+
+  it('falls back to RPC when the coverage lookup fails', async () => {
+    watched(100)
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ errors: [{ message: 'field WatchedContract_by_pk not found' }] }) })))
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
-      for (let i = 0; i < 100; i++) expect(isEnvioSourceCovered(1, address, 'yearn/2/vault', 100n)).to.equal(true)
-      expect(parse.mock.calls).to.have.length(1)
-    } finally {
-      parse.mockRestore()
-    }
+      expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(false)
+      vexpect(warning).toHaveBeenCalledWith('ENVIO_RPC_FALLBACK', vexpect.objectContaining({ phase: 'coverage' }))
+    } finally { warning.mockRestore() }
   })
 
-  it('uses the latest start block for duplicate coverage entries', () => {
-    vi.stubEnv('USE_ENVIO', 'true')
-    vi.stubEnv('ENVIO_CHAINS', '1')
-    const source = { chainId: 1, address: '0x0000000000000000000000000000000000000004', abiPath: 'yearn/2/vault' }
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', JSON.stringify([{ ...source, fromBlock: '1' }, { ...source, fromBlock: '100' }]))
-    expect(isEnvioSourceCovered(1, source.address as `0x${string}`, source.abiPath, 99n)).to.equal(false)
-    expect(isEnvioSourceCovered(1, source.address as `0x${string}`, source.abiPath, 100n)).to.equal(true)
-  })
-
-  it('continues rejecting malformed coverage after a valid list was cached', () => {
-    vi.stubEnv('USE_ENVIO', 'true')
-    vi.stubEnv('ENVIO_CHAINS', '1')
-    vi.stubEnv('ENVIO_CONFIRMED_SOURCES', '[{"invalid":true}]')
-    expect(() => isEnvioSourceCovered(1, '0x0000000000000000000000000000000000000003', 'yearn/2/vault', 100n)).to.throw()
+  it('retains revocation for the revoked source only', async () => {
+    watched(100)
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(true)
+    await invalidateEnvioSource(1, vault, 'yearn/3/vault')
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 102n)).to.equal(false)
+    expect(await isEnvioSourceTrusted(1, '0x0000000000000000000000000000000000000003', 'yearn/3/vault', 102n)).to.equal(true)
   })
 
   it('keeps unmapped events for RPC instead of silently discarding them', () => {
