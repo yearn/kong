@@ -1,0 +1,856 @@
+{
+  "endpoint": "https://indexer.hyperindex.xyz/5a089e4/v1/graphql",
+  "verifiedAt": "2026-10-05",
+  "indexerCommit": "e33d600fb22c15bd36082456136b7ae6e1e0faad",
+  "introspectionSha256": "059633dba2cfd69052566c98aaf18c774209056a2ae8e172565bc85f3c4781f6",
+  "metadata": {
+    "entity": "chain_metadata",
+    "chainId": "chain_id",
+    "progress": "latest_processed_block"
+  },
+  "addressComparison": "_eq",
+  "mappings": [
+    {
+      "key": "yearn/2/registry:NewVault",
+      "entity": "V2RegistryNewVault",
+      "address": "registryAddress",
+      "inputs": [
+        "token",
+        "deployment_id",
+        "vault",
+        "api_version"
+      ]
+    },
+    {
+      "key": "yearn/2/registry:NewExperimentalVault",
+      "entity": "V2RegistryNewExperimentalVault",
+      "address": "registryAddress",
+      "inputs": [
+        "token",
+        "deployer",
+        "vault",
+        "api_version"
+      ]
+    },
+    {
+      "key": "yearn/2/registry2:NewVault",
+      "entity": "V2Registry2NewVault",
+      "address": "registryAddress",
+      "inputs": [
+        "token",
+        "vaultId",
+        "vaultType",
+        "vault",
+        "apiVersion"
+      ]
+    },
+    {
+      "key": "yearn/2/strategy:Harvested",
+      "entity": "V2StrategyHarvested",
+      "address": "strategyAddress",
+      "inputs": [
+        "profit",
+        "loss",
+        "debtPayment",
+        "debtOutstanding"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyMigrated",
+      "entity": "V2StrategyMigrated",
+      "address": "vaultAddress",
+      "inputs": [
+        "oldVersion",
+        "newVersion"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyRevoked",
+      "entity": "V2StrategyRevoked",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:Transfer",
+      "entity": "Transfer",
+      "address": "vaultAddress",
+      "inputs": [
+        "sender",
+        "receiver",
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/3/debtManagerFactory:NewDebtAllocator",
+      "entity": "NewDebtAllocator",
+      "address": "factoryAddress",
+      "inputs": [
+        "allocator",
+        "vault"
+      ]
+    },
+    {
+      "key": "yearn/3/registry:NewEndorsedVault",
+      "entity": "V3RegistryNewEndorsedVault",
+      "address": "registryAddress",
+      "inputs": [
+        "vault",
+        "asset",
+        "releaseVersion",
+        "vaultType"
+      ]
+    },
+    {
+      "key": "yearn/3/registry3:NewEndorsedVault",
+      "entity": "V3RegistryNewEndorsedVault",
+      "address": "registryAddress",
+      "inputs": [
+        "vault",
+        "asset",
+        "releaseVersion",
+        "vaultType"
+      ]
+    },
+    {
+      "key": "yearn/3/roleManager:AddedNewVault",
+      "entity": "V3RoleManagerAddedNewVault",
+      "address": "roleManagerAddress",
+      "inputs": [
+        "vault",
+        "debtAllocator",
+        "category"
+      ]
+    },
+    {
+      "key": "yearn/3/roleManagerFactory:NewProject",
+      "entity": "V3RoleManagerFactoryNewProject",
+      "address": "factoryAddress",
+      "inputs": [
+        "projectId",
+        "roleManager"
+      ]
+    },
+    {
+      "key": "yearn/3/splitter/factory:NewSplitter",
+      "entity": "V3SplitterNewSplitter",
+      "address": "factoryAddress",
+      "inputs": [
+        "splitter",
+        "manager",
+        "manager_recipient",
+        "splitee"
+      ]
+    },
+    {
+      "key": "yearn/3/yieldSplitter/factory:NewYieldSplitter",
+      "entity": "V3YieldSplitterNewYieldSplitter",
+      "address": "factoryAddress",
+      "inputs": [
+        "strategy",
+        "vault",
+        "want"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:Reported",
+      "entity": "V3StrategyReported",
+      "address": "strategyAddress",
+      "inputs": [
+        "profit",
+        "loss",
+        "protocolFees",
+        "performanceFees"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:StrategyChanged",
+      "entity": "StrategyChanged",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "change_type"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:StrategyReported",
+      "entity": "StrategyReported",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "gain",
+        "loss",
+        "current_debt",
+        "protocol_fees",
+        "total_fees",
+        "total_refunds"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:Transfer",
+      "entity": "Transfer",
+      "address": "vaultAddress",
+      "inputs": [
+        "sender",
+        "receiver",
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:Deposit",
+      "entity": "Deposit",
+      "address": "vaultAddress",
+      "inputs": [
+        "sender",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/vaultFactory:NewVault",
+      "entity": "V3VaultFactoryNewVault",
+      "address": "factoryAddress",
+      "inputs": [
+        "vault_address",
+        "asset"
+      ]
+    },
+    {
+      "key": "yearn/governance/votingEscrow:VestingEscrowCreated",
+      "entity": "VotingEscrowCreated",
+      "address": "factoryAddress",
+      "inputs": [
+        "funder",
+        "token",
+        "recipient",
+        "escrow",
+        "amount",
+        "vesting_start",
+        "vesting_duration",
+        "cliff_length",
+        "open_claim"
+      ]
+    },
+    {
+      "key": "yearn/staking/registry/juiced:StakingPoolAdded",
+      "entity": "StakingPoolAdded",
+      "address": "registryAddress",
+      "inputs": [
+        "token",
+        "stakingPool"
+      ]
+    },
+    {
+      "key": "yearn/staking/registry/opboost:StakingPoolAdded",
+      "entity": "StakingPoolAdded",
+      "address": "registryAddress",
+      "inputs": [
+        "token",
+        "stakingPool"
+      ]
+    },
+    {
+      "key": "yearn/staking/registry/v3:StakingPoolAdded",
+      "entity": "StakingPoolAdded",
+      "address": "registryAddress",
+      "inputs": [
+        "token",
+        "stakingPool"
+      ]
+    },
+    {
+      "key": "yearn/staking/registry/veyfi:Register",
+      "entity": "VeyfiGaugeRegistered",
+      "address": "registryAddress",
+      "inputs": [
+        "gauge",
+        "idx"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:Withdraw",
+      "entity": "Withdraw",
+      "address": "vaultAddress",
+      "inputs": [
+        "sender",
+        "receiver",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:DebtUpdated",
+      "entity": "DebtUpdated",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "current_debt",
+        "new_debt"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:RoleSet",
+      "entity": "RoleSet",
+      "address": "vaultAddress",
+      "inputs": [
+        "account",
+        "role"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateRoleManager",
+      "entity": "UpdateRoleManager",
+      "address": "vaultAddress",
+      "inputs": [
+        "role_manager"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateAccountant",
+      "entity": "UpdateAccountant",
+      "address": "vaultAddress",
+      "inputs": [
+        "accountant"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateDepositLimitModule",
+      "entity": "UpdateDepositLimitModule",
+      "address": "vaultAddress",
+      "inputs": [
+        "deposit_limit_module"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateWithdrawLimitModule",
+      "entity": "UpdateWithdrawLimitModule",
+      "address": "vaultAddress",
+      "inputs": [
+        "withdraw_limit_module"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateDefaultQueue",
+      "entity": "UpdateDefaultQueue",
+      "address": "vaultAddress",
+      "inputs": [
+        "new_default_queue"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateUseDefaultQueue",
+      "entity": "UpdateUseDefaultQueue",
+      "address": "vaultAddress",
+      "inputs": [
+        "use_default_queue"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdatedMaxDebtForStrategy",
+      "entity": "UpdatedMaxDebtForStrategy",
+      "address": "vaultAddress",
+      "inputs": [
+        "sender",
+        "strategy",
+        "new_debt"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateDepositLimit",
+      "entity": "UpdateDepositLimit",
+      "address": "vaultAddress",
+      "inputs": [
+        "deposit_limit"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateMinimumTotalIdle",
+      "entity": "UpdateMinimumTotalIdle",
+      "address": "vaultAddress",
+      "inputs": [
+        "minimum_total_idle"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:UpdateProfitMaxUnlockTime",
+      "entity": "UpdateProfitMaxUnlockTime",
+      "address": "vaultAddress",
+      "inputs": [
+        "profit_max_unlock_time"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:DebtPurchased",
+      "entity": "DebtPurchased",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "amount"
+      ]
+    },
+    {
+      "key": "yearn/3/vault:Shutdown",
+      "entity": "Shutdown",
+      "address": "vaultAddress",
+      "inputs": []
+    },
+    {
+      "key": "yearn/3/strategy:NewTokenizedStrategy",
+      "entity": "V3TokenizedStrategyDeployed",
+      "address": "strategyAddress",
+      "inputs": [
+        "strategy",
+        "asset",
+        "apiVersion"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:StrategyShutdown",
+      "entity": "V3StrategyShutdown",
+      "address": "strategyAddress",
+      "inputs": []
+    },
+    {
+      "key": "yearn/3/tranche/vault:NewTokenizedStrategy",
+      "entity": "V3TokenizedStrategyDeployed",
+      "address": "strategyAddress",
+      "inputs": [
+        "strategy",
+        "asset",
+        "apiVersion"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Reported",
+      "entity": "V3StrategyReported",
+      "address": "strategyAddress",
+      "inputs": [
+        "profit",
+        "loss",
+        "protocolFees",
+        "performanceFees"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:StrategyShutdown",
+      "entity": "V3StrategyShutdown",
+      "address": "strategyAddress",
+      "inputs": []
+    },
+    {
+      "key": "yearn/3/debtAllocator:GovernanceTransferred",
+      "entity": "GovernanceTransferred",
+      "address": "allocatorAddress",
+      "inputs": [
+        "previousGovernance",
+        "newGovernance"
+      ]
+    },
+    {
+      "key": "yearn/3/debtAllocator:UpdateKeeper",
+      "entity": "UpdateKeeper",
+      "address": "allocatorAddress",
+      "inputs": [
+        "keeper",
+        "allowed"
+      ]
+    },
+    {
+      "key": "yearn/3/debtAllocator:UpdateMaxAcceptableBaseFee",
+      "entity": "UpdateMaxAcceptableBaseFee",
+      "address": "allocatorAddress",
+      "inputs": [
+        "newMaxAcceptableBaseFee"
+      ]
+    },
+    {
+      "key": "yearn/3/debtAllocator:UpdateMaxDebtUpdateLoss",
+      "entity": "UpdateMaxDebtUpdateLoss",
+      "address": "allocatorAddress",
+      "inputs": [
+        "newMaxDebtUpdateLoss"
+      ]
+    },
+    {
+      "key": "yearn/3/debtAllocator:UpdateMinimumChange",
+      "entity": "UpdateMinimumChange",
+      "address": "allocatorAddress",
+      "inputs": [
+        "newMinimumChange"
+      ]
+    },
+    {
+      "key": "yearn/3/debtAllocator:UpdateMinimumWait",
+      "entity": "UpdateMinimumWait",
+      "address": "allocatorAddress",
+      "inputs": [
+        "newMinimumWait"
+      ]
+    },
+    {
+      "key": "yearn/3/debtAllocator:UpdateStrategyDebtRatios",
+      "entity": "UpdateStrategyDebtRatios",
+      "address": "allocatorAddress",
+      "inputs": [
+        "strategy",
+        "newTargetRatio",
+        "newMaxRatio",
+        "newTotalDebtRatio"
+      ]
+    },
+    {
+      "key": "yearn/3/roleManager:RemovedVault",
+      "entity": "V3RoleManagerRemovedVault",
+      "address": "roleManagerAddress",
+      "inputs": [
+        "vault"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:Deposit",
+      "entity": "V2Deposit",
+      "address": "vaultAddress",
+      "inputs": [
+        "recipient",
+        "shares",
+        "amount"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:Withdraw",
+      "entity": "V2Withdraw",
+      "address": "vaultAddress",
+      "inputs": [
+        "recipient",
+        "shares",
+        "amount"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:Sweep",
+      "entity": "V2Sweep",
+      "address": "vaultAddress",
+      "inputs": [
+        "token",
+        "amount"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:LockedProfitDegradationUpdated",
+      "entity": "V2LockedProfitDegradationUpdated",
+      "address": "vaultAddress",
+      "inputs": [
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:FeeReport",
+      "entity": "V2FeeReport",
+      "address": "vaultAddress",
+      "inputs": [
+        "management_fee",
+        "performance_fee",
+        "strategist_fee",
+        "duration"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:WithdrawFromStrategy",
+      "entity": "V2WithdrawFromStrategy",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "totalDebt",
+        "loss"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateGovernance",
+      "entity": "V2UpdateGovernance",
+      "address": "vaultAddress",
+      "inputs": [
+        "governance"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateManagement",
+      "entity": "V2UpdateManagement",
+      "address": "vaultAddress",
+      "inputs": [
+        "management"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateRewards",
+      "entity": "V2UpdateRewards",
+      "address": "vaultAddress",
+      "inputs": [
+        "rewards"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateDepositLimit",
+      "entity": "V2UpdateDepositLimit",
+      "address": "vaultAddress",
+      "inputs": [
+        "depositLimit"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdatePerformanceFee",
+      "entity": "V2UpdatePerformanceFee",
+      "address": "vaultAddress",
+      "inputs": [
+        "performanceFee"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateManagementFee",
+      "entity": "V2UpdateManagementFee",
+      "address": "vaultAddress",
+      "inputs": [
+        "managementFee"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateGuardian",
+      "entity": "V2UpdateGuardian",
+      "address": "vaultAddress",
+      "inputs": [
+        "guardian"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:EmergencyShutdown",
+      "entity": "V2EmergencyShutdown",
+      "address": "vaultAddress",
+      "inputs": [
+        "active"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:UpdateWithdrawalQueue",
+      "entity": "V2UpdateWithdrawalQueue",
+      "address": "vaultAddress",
+      "inputs": [
+        "queue"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyUpdateDebtRatio",
+      "entity": "V2StrategyUpdateDebtRatio",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "debtRatio"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyUpdateMaxDebtPerHarvest",
+      "entity": "V2StrategyUpdateMaxDebtPerHarvest",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "maxDebtPerHarvest"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyUpdatePerformanceFee",
+      "entity": "V2StrategyUpdatePerformanceFee",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "performanceFee"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyRemovedFromQueue",
+      "entity": "V2StrategyRemovedFromQueue",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyAddedToQueue",
+      "entity": "V2StrategyAddedToQueue",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:NewPendingGovernance",
+      "entity": "V2NewPendingGovernance",
+      "address": "vaultAddress",
+      "inputs": [
+        "pendingGovernance"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyAdded(address,uint256,uint256,uint256,uint256)",
+      "entity": "V2StrategyAdded",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "debtRatio",
+        "minDebtPerHarvest",
+        "maxDebtPerHarvest",
+        "performanceFee"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyAdded(address,uint256,uint256,uint256)",
+      "entity": "V2StrategyAddedLegacy",
+      "address": "vaultAddress",
+      "inputs": [
+        "strategy",
+        "debtRatio",
+        "rateLimit",
+        "performanceFee"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+      "entity": "V2StrategyReported",
+      "address": "vaultAddress",
+      "where": "legacy: { _eq: false }",
+      "inputs": [
+        "strategy",
+        "gain",
+        "loss",
+        "debtPaid",
+        "totalGain",
+        "totalLoss",
+        "totalDebt",
+        "debtAdded",
+        "debtRatio"
+      ]
+    },
+    {
+      "key": "yearn/2/vault:StrategyReported(address,uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+      "entity": "V2StrategyReported",
+      "address": "vaultAddress",
+      "where": "legacy: { _eq: true }",
+      "inputs": [
+        "strategy",
+        "gain",
+        "loss",
+        "totalGain",
+        "totalLoss",
+        "totalDebt",
+        "debtAdded",
+        "debtRatio"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:Transfer",
+      "entity": "Transfer",
+      "address": "vaultAddress",
+      "fields": {
+        "from": "sender",
+        "to": "receiver"
+      },
+      "inputs": [
+        "from",
+        "to",
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:Deposit",
+      "entity": "Deposit",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/strategy:Withdraw",
+      "entity": "Withdraw",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "receiver",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Transfer",
+      "entity": "Transfer",
+      "address": "vaultAddress",
+      "fields": {
+        "from": "sender",
+        "to": "receiver"
+      },
+      "inputs": [
+        "from",
+        "to",
+        "value"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Deposit",
+      "entity": "Deposit",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    },
+    {
+      "key": "yearn/3/tranche/vault:Withdraw",
+      "entity": "Withdraw",
+      "address": "vaultAddress",
+      "fields": {
+        "caller": "sender"
+      },
+      "inputs": [
+        "caller",
+        "receiver",
+        "owner",
+        "assets",
+        "shares"
+      ]
+    }
+  ],
+  "addressEncoding": "EIP-55 via viem.getAddress; exact filter validated against the target schema",
+  "overloadEvidence": [
+    {
+      "key": "yearn/2/vault:StrategyAdded",
+      "entities": [
+        "V2StrategyAdded",
+        "V2StrategyAddedLegacy"
+      ],
+      "writerSource": "https://github.com/yearn/yearn-envio/commit/38469ce6",
+      "handling": "Each overload has its own entity; the mapping key carries the input types."
+    },
+    {
+      "key": "yearn/2/vault:StrategyReported",
+      "entity": "V2StrategyReported",
+      "column": "legacy",
+      "nullable": false,
+      "writerSource": "https://github.com/yearn/yearn-envio/commit/38469ce6",
+      "handling": "Both overloads share the entity; the non-null legacy flag selects one."
+    }
+  ]
+}
