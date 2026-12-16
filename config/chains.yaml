@@ -8,7 +8,6 @@ chains: [
   'fantom',
   'base',
   'arbitrum',
-  'bera',
   'katana',
   'robinhood'
 ]
