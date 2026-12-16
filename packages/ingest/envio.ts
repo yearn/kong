@@ -213,37 +213,36 @@ export async function fetchEnvioLogs(
   if (to > progress) throw new EnvioLagError(chainId, to, progress)
 
   const logs: EvmLog[] = []
-  for (const event of events) {
-    const { entity, address: addressField, where = '', fields = {} } = mappingFor(abiPath, event)
-
-    const query = `query ($chainId: Int!, $address: String!, $to: Int!, $block: Int!, $logIndex: Int!) {
-      ${entity}(
+  let pending = events.map((event, index) => ({ event, alias: `e${index}`, ...mappingFor(abiPath, event), block: Number(from), logIndex: -1 }))
+  while (pending.length) {
+    const selections = pending.map(({ event, alias, entity, address: addressField, where = '', fields = {}, block, logIndex }) => `
+      ${alias}: ${entity}(
         where: {
           chainId: { _eq: $chainId }
           ${addressField}: { _eq: $address }
           ${where}
           blockNumber: { _lte: $to }
           _or: [
-            { blockNumber: { _gt: $block } }
-            { blockNumber: { _eq: $block }, logIndex: { _gt: $logIndex } }
+            { blockNumber: { _gt: ${block} } }
+            { blockNumber: { _eq: ${block} }, logIndex: { _gt: ${logIndex} } }
           ]
         }
         order_by: [{ blockNumber: asc }, { logIndex: asc }]
         limit: ${ENVIO_PAGE_SIZE}
       ) {
         blockNumber blockTimestamp transactionHash transactionIndex logIndex ${event.inputs.map((input: any) => fields[input.name] ? `${input.name}: ${fields[input.name]}` : input.name).join(' ')}
-      }
-    }`
-    let cursor = { block: Number(from), logIndex: -1 }
-    for (;;) {
-      const response = await gql(query, { chainId, address: getAddress(address), to: Number(to), ...cursor })
-      const page = response.data?.[entity]
-      if (!Array.isArray(page)) throw new Error(`Envio response missing entity: ${entity}`)
-      logs.push(...page.map(row => mapEnvioRow(row, event, chainId, address)))
-      if (page.length < ENVIO_PAGE_SIZE) break
+      }`)
+    const response = await gql(`query ($chainId: Int!, $address: String!, $to: Int!) {${selections.join('')}\n    }`, { chainId, address: getAddress(address), to: Number(to) })
+    pending = pending.filter(selection => {
+      const page = response.data?.[selection.alias]
+      if (!Array.isArray(page)) throw new Error(`Envio response missing entity: ${selection.entity}`)
+      logs.push(...page.map(row => mapEnvioRow(row, selection.event, chainId, address)))
+      if (page.length < ENVIO_PAGE_SIZE) return false
       const last = page[page.length - 1]
-      cursor = { block: Number(last.blockNumber), logIndex: Number(last.logIndex) }
-    }
+      selection.block = Number(last.blockNumber)
+      selection.logIndex = Number(last.logIndex)
+      return true
+    })
   }
   return logs.sort((a, b) => Number(a.blockNumber - b.blockNumber) || a.logIndex - b.logIndex)
 }

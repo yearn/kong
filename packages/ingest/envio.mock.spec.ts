@@ -40,7 +40,7 @@ describe('envio', function() {
     expect(new Set(targets).size).to.equal(4)
   })
 
-  it('queries overloads separately and keeps their selectors apart', async () => {
+  it('queries overloads separately in one request and keeps their selectors apart', async () => {
     const vault = '0x0000000000000000000000000000000000000002'
     const events = abi.filter(event => 'name' in event && event.name === 'StrategyReported')
     const row = (blockNumber: number, extra: object) => ({
@@ -51,11 +51,13 @@ describe('envio', function() {
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
       .mockImplementation(async (_url: string, init: { body: string }) => ({
         ok: true,
-        json: async () => ({ data: { V2StrategyReported: JSON.parse(init.body).query.includes('legacy: { _eq: true }') ? [row(10, {})] : [row(11, { debtPaid: '2' })] } })
+        json: async () => ({ data: Object.fromEntries([...JSON.parse(init.body).query.matchAll(/(e\d+): V2StrategyReported\([^)]*?legacy: \{ _eq: (\w+) \}/g)]
+          .map(([, alias, legacy]) => [alias, legacy === 'true' ? [row(10, {})] : [row(11, { debtPaid: '2' })]])) })
       }))
     vi.stubGlobal('fetch', request)
     const logs = await fetchEnvioLogs(1, vault, 1n, 100n, events, 'yearn/2/vault')
-    expect(request.mock.calls.slice(1).map(call => /legacy: \{ _eq: (\w+) \}/.exec(JSON.parse(call[1].body).query)![1]).sort()).to.deep.equal(['false', 'true'])
+    expect(request.mock.calls).to.have.length(2)
+    expect([...JSON.parse(request.mock.calls[1][1].body).query.matchAll(/legacy: \{ _eq: (\w+) \}/g)].map(match => match[1]).sort()).to.deep.equal(['false', 'true'])
     const [legacy, modern] = [false, true].map(has => events.find(event => event.inputs.some(input => input.name === 'debtPaid') === has)!)
     expect(logs.map(log => log.topics[0])).to.deep.equal([toEventSelector(legacy), toEventSelector(modern)])
   })
@@ -131,7 +133,7 @@ describe('envio', function() {
 
   it('uses verified metadata fields and an exact checksummed address filter', async () => {
     const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { StrategyChanged: [] } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { e0: [] } }) })
     vi.stubGlobal('fetch', request)
     const events = parseAbi(['event StrategyChanged(address indexed strategy, uint256 change_type)'])
     await fetchEnvioLogs(1, '0x0eD92e4225126578791303BF579F2853e7Fdca6B', 1n, 100n, events, 'yearn/3/vault')
@@ -145,7 +147,7 @@ describe('envio', function() {
   it('omits the admin secret header when no secret is set', async () => {
     vi.stubEnv('ENVIO_HASURA_ADMIN_SECRET', '')
     const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { StrategyChanged: [] } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { e0: [] } }) })
     vi.stubGlobal('fetch', request)
     const events = parseAbi(['event StrategyChanged(address indexed strategy, uint256 change_type)'])
     await fetchEnvioLogs(1, '0x0eD92e4225126578791303BF579F2853e7Fdca6B', 1n, 100n, events, 'yearn/3/vault')
@@ -160,12 +162,12 @@ describe('envio', function() {
     const secondPage = [row(10, 1000), row(11, 0)]
     const request = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { StrategyChanged: firstPage } }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { StrategyChanged: secondPage } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { e0: firstPage } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { e0: secondPage } }) })
     vi.stubGlobal('fetch', request)
     const logs = await fetchEnvioLogs(1, address, 10n, 100n, events, 'yearn/3/vault')
-    expect(JSON.parse(request.mock.calls[1][1].body).variables).to.include({ block: 10, logIndex: -1 })
-    expect(JSON.parse(request.mock.calls[2][1].body).variables).to.include({ block: 10, logIndex: 999 })
+    expect(JSON.parse(request.mock.calls[1][1].body).query).to.include('{ blockNumber: { _eq: 10 }, logIndex: { _gt: -1 } }')
+    expect(JSON.parse(request.mock.calls[2][1].body).query).to.include('{ blockNumber: { _eq: 10 }, logIndex: { _gt: 999 } }')
     expect(logs).to.have.length(1002)
     expect(new Set(logs.map(log => `${log.blockNumber}:${log.logIndex}`)).size).to.equal(1002)
     expect(logs.map(log => [log.blockNumber, log.logIndex])).to.deep.equal([...firstPage, ...secondPage].map(row => [BigInt(row.blockNumber), row.logIndex]))
@@ -220,7 +222,7 @@ describe('envio', function() {
     const events = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)'])
     const request = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { Transfer: [{
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { e0: [{
         blockNumber: 10, logIndex: 0, blockTimestamp: 200, transactionHash: '0x' + '11'.repeat(32), transactionIndex: 0,
         from: strategy, to: account, value: '7'
       }] } }) })
