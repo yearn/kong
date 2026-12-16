@@ -2,9 +2,7 @@
 chains: [
   'mainnet',
   'optimism',
-  'gnosis',
   'polygon',
-  'sonic',
   'base',
   'arbitrum',
   'katana',
