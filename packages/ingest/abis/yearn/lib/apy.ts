@@ -9,7 +9,7 @@ import { first, query } from '../../../db'
 import { Data } from '../../../extract/timeseries'
 import { rpcs } from '../../../rpcs'
 import { resolveTimeseriesBlock } from '../../../helpers/timeseries-block'
-import { extractFeesBps } from '../2/strategy/event/hook'
+import vaultAbi from '../2/vault/abi'
 import * as snapshot__v2 from '../2/vault/snapshot/hook'
 import * as snapshot__v3 from '../3/vault/snapshot/hook'
 import { readPps, readVanillaPps } from './tranches/assets'
@@ -283,23 +283,26 @@ async function getInception(vault: Thing, blockNumber: bigint) {
 }
 
 export async function extractFees__v2(chainId: number, vault: `0x${string}`, apiVersion: string, strategies: `0x${string}`[], blockNumber: bigint) {
-  const strategiesMulticall = await rpcs.next(chainId, blockNumber).multicall({ contracts: strategies.map(s => ({
-    args: [s as string], address: vault, functionName: 'strategies',
-    abi: snapshot__v2.strategiesAbi(apiVersion)
-  })), blockNumber})
+  const contracts = [
+    { address: vault, abi: vaultAbi, functionName: 'performanceFee' },
+    { address: vault, abi: vaultAbi, functionName: 'managementFee' },
+    ...strategies.map(strategy => ({
+      address: vault, abi: snapshot__v2.strategiesAbi(apiVersion), functionName: 'strategies', args: [strategy]
+    }))
+  ]
+  const [performance, management, ...strategiesMulticall] = await rpcs.next(chainId, blockNumber)
+    .multicall({ contracts, blockNumber })
 
   const strategistFeesBps = strategiesMulticall.map(strategy => {
     if(strategy.status === 'failure') return 0n
-    const { performanceFee, debtRatio } = snapshot__v2.mapStrategyParams(apiVersion, strategy.result)
+    const { performanceFee, debtRatio } = snapshot__v2.mapStrategyParams(apiVersion, strategy.result as readonly bigint[])
     return (performanceFee * debtRatio) || 0n
   }).reduce((a, b) => a + b, 0n)
 
-  const vaultFeesBps = await extractFeesBps(chainId, vault, blockNumber)
-
   // strategistFeesBps is a sum of performanceFee * debtRatio products, bps²
   return {
-    performance: math.div(strategistFeesBps, 100_000_000n) + math.div(vaultFeesBps.performance, 10_000n),
-    management: math.div(vaultFeesBps.management, 10_000n)
+    performance: math.div(strategistFeesBps, 100_000_000n) + math.div((performance.result as bigint) ?? 0n, 10_000n),
+    management: math.div((management.result as bigint) ?? 0n, 10_000n)
   }
 }
 

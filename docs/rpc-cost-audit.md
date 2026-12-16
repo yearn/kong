@@ -1,5 +1,26 @@
 # RPC consumption audit
 
+## December 15 follow-up on recurring Yearn reads
+
+These counts apply to one invocation of each operation on `a1e89b40` and this change. They count JSON-RPC `eth_call` requests before retries. They exclude unrelated reads in the same job. The estimates use viem 2.5.0's default 1,024-byte Multicall3 chunk size and the calldata lengths of the inner calls. Each chunk sends one request.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| V3 vault debt, ten strategies with an allocator | 10 | 2 |
+| V3 vault debt, ten strategies without an allocator | 10 | 1 |
+| V2 APY fees, up to 28 strategies | 2 | 1 |
+| Staking pool with two indexed reward tokens | 5 | 2 |
+| VeYFI reward fields present in the base snapshot | 3 | 0 |
+| Factory with ten project names | 10 | 1 |
+| V3 oracle fee lookup for zero gross APR | 1 or more | 0 |
+| Empty V2 withdrawal queue after discovery, or empty trade list | 1 | 0 |
+
+The V3 debt reader uses 112 bytes per strategy with an allocator and 40 without. It also looks up the common asset price once per vault. The V2 trade handler reads each distinct token's metadata once and keeps all strategy-token pairs. That saves requests only when it removes a chunk or skips an empty list.
+
+Indexed pools probe all 21 supported reward slots in one call, which increases work inside the EVM for short lists. Discovery still ends at the first zero address or failed slot. VeYFI reuses the gauge fields at the snapshot block and retries missing fields individually. A provider failure can affect a whole chunk of reads. Monitor missing rewards and zero debt alongside request counts.
+
+Compare `eth_call` attempts per completed `extract.snapshot` and `extract.timeseries` job by chain across comparable sweeps, then reconcile totals with the provider's billed units. At the October invoice rate cited below, avoiding 1,000 requests per sweep over 96 sweeps per day for 30 days would save $28.80 at 1 RU each or $57.60 at 2 RUs each. This example assumes a constant workload. The number of qualifying jobs and the current billing mix have not been measured for this change.
+
 ## December 14 production check
 
 All 71 resolved values in Doppler `kong-ingest/prd` matched Render's `ingest-v-2` service environment after the 19:47 UTC config change. The earlier comparison matched all 70 Doppler values and found two additional Render settings. The sync added `OUTPUT_SKIP_UNCHANGED=true` and removed the Render-only `NODE_VERSION=26.13.1` and `SPARKLINE_CACHE_TTL_SECONDS=86400` settings. The sparkline code defaults to the same 24-hour TTL. The worker ran `e7ed5cfe` on December 12.

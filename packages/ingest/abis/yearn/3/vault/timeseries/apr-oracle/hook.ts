@@ -217,11 +217,14 @@ export default async function (
   const { apr, apy, blockNumber } = resolved
 
   let fees = { management: 0, performance: 0 }
-  try {
-    const strategies = await projectStrategies(chainId, address, blockNumber)
-    fees = await extractFees__v3(chainId, address, strategies, blockNumber)
-  } catch (error) {
-    console.warn('🚨', 'apr-oracle fee fetch failed', chainId, address, String(blockNumber), error)
+  // computeNetApr floors non-positive APRs at zero regardless of fees.
+  if (apr > 0) {
+    try {
+      const strategies = await projectStrategies(chainId, address, blockNumber)
+      fees = await extractFees__v3(chainId, address, strategies, blockNumber)
+    } catch (error) {
+      console.warn('🚨', 'apr-oracle fee fetch failed', chainId, address, String(blockNumber), error)
+    }
   }
 
   const netApr = computeNetApr(apr, fees)

@@ -1,4 +1,4 @@
-import { EvmAddress, EvmAddressSchema, zhexstring } from 'lib/types'
+import { EvmAddressSchema, zhexstring } from 'lib/types'
 import { toEventSelector } from 'viem'
 import { z } from 'zod'
 import db from '../../../../../db'
@@ -27,22 +27,18 @@ async function projectProjects(chainId: number, vault: `0x${string}`, blockNumbe
 
   if(events.rows.length === 0) return []
 
-  const result: { projectId: string, roleManager: string, name: string }[] = []
-
-  for (const event of events.rows) {
-    result.push({
-      projectId: zhexstring.parse(event.args.projectId),
-      roleManager: EvmAddressSchema.parse(event.args.roleManager),
-      name: await getProjectName(chainId, event.args.roleManager)
-    })
-  }
-
-  return result
-}
-
-async function getProjectName(chainId: number, roleManager: EvmAddress) {
-  const roleManagerName = await rpcs.next(chainId).readContract({
-    abi: roleManagerAbi, address: roleManager, functionName: 'name'
+  const projects = events.rows.map(({ args }) => ({
+    projectId: zhexstring.parse(args.projectId),
+    roleManager: EvmAddressSchema.parse(args.roleManager)
+  }))
+  const names = await rpcs.next(chainId).multicall({
+    contracts: projects.map(({ roleManager }) => ({
+      abi: roleManagerAbi, address: roleManager, functionName: 'name'
+    } as const)),
+    allowFailure: false
   })
-  return roleManagerName.replace(' Role Manager', '')
+
+  return projects.map((project, index) => ({
+    ...project, name: names[index].replace(' Role Manager', '')
+  }))
 }

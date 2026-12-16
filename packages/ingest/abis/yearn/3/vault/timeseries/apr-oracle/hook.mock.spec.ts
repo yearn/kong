@@ -29,7 +29,10 @@ vi.mock('lib/cache', () => ({ cache: { get: cacheGet, set: cacheSet, del: cacheD
 vi.mock('lib/rpcs', () => ({ rpcs: { next } }))
 vi.mock('lib/blocks', () => ({ estimateHeightWithAge, getBlock }))
 
-import { clearNegativeAprOracleCache, readApr, resolveOracleApr } from './hook'
+vi.mock('../../snapshot/hook', () => ({ projectStrategies: vi.fn(async () => []) }))
+
+import { projectStrategies } from '../../snapshot/hook'
+import oracleHook, { clearNegativeAprOracleCache, readApr, resolveOracleApr } from './hook'
 
 const VAULT = '0xAbC0000000000000000000000000000000000123' as const
 const ORACLE = '0x1981AD9F44F2EA9aDd2dC4AD7D075c102C70aF92' as const
@@ -93,6 +96,17 @@ describe('historical APR oracle negative cache', () => {
     expect(await readApr(1, VAULT, BLOCK, ORACLE)).to.equal(0)
     expect(readContract).toHaveBeenCalledTimes(2)
     expect(cacheWrites).to.deep.equal([])
+  })
+
+  it('emits all four zero components without strategy or fee reads when APR is zero', async () => {
+    readContract.mockResolvedValueOnce(0n)
+    const rows = await oracleHook(1, VAULT, data(BigInt(Math.floor(Date.now() / 1000)) + 60n))
+
+    expect(Object.fromEntries(rows.map(row => [row.component, row.value]))).toEqual({
+      apr: 0, apy: 0, netApr: 0, netApy: 0
+    })
+    expect(projectStrategies).not.toHaveBeenCalled()
+    expect(readContract).toHaveBeenCalledTimes(1)
   })
 
   it('propagates transport errors from the normal getCurrentApr fallback', async () => {
