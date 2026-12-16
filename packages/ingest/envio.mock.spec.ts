@@ -142,6 +142,16 @@ describe('envio', function() {
     expect(entity.query).to.include('vaultAddress: { _eq: $address }')
   })
 
+  it('omits the admin secret header when no secret is set', async () => {
+    vi.stubEnv('ENVIO_HASURA_ADMIN_SECRET', '')
+    const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { StrategyChanged: [] } }) })
+    vi.stubGlobal('fetch', request)
+    const events = parseAbi(['event StrategyChanged(address indexed strategy, uint256 change_type)'])
+    await fetchEnvioLogs(1, '0x0eD92e4225126578791303BF579F2853e7Fdca6B', 1n, 100n, events, 'yearn/3/vault')
+    for (const [, init] of request.mock.calls) expect(init.headers).to.not.have.property('x-hasura-admin-secret')
+  })
+
   it('paginates one entity without skipping or duplicating rows at the cursor boundary', async () => {
     const address = '0x0000000000000000000000000000000000000002'
     const events = parseAbi(['event StrategyChanged(address indexed strategy, uint256 change_type)'])

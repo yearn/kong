@@ -165,7 +165,7 @@ async function gql(query: string, variables?: Record<string, unknown>): Promise<
     signal: AbortSignal.timeout(30_000),
     headers: {
       'content-type': 'application/json',
-      'x-hasura-admin-secret': process.env.ENVIO_HASURA_ADMIN_SECRET || ''
+      ...(process.env.ENVIO_HASURA_ADMIN_SECRET ? { 'x-hasura-admin-secret': process.env.ENVIO_HASURA_ADMIN_SECRET } : {})
     },
     body: JSON.stringify({ query, variables })
   })
