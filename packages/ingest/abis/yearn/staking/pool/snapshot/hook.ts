@@ -1,10 +1,11 @@
 import { z } from 'zod'
-import { parseAbi, zeroAddress } from 'viem'
+import { zeroAddress } from 'viem'
 import { rpcs } from '../../../../../rpcs'
 import { zhexstring } from 'lib/types'
 import { fetchOrExtractErc20 } from '../../../lib'
 import { fetchErc20PriceUsd } from '../../../../../prices'
 import db from '../../../../../db'
+import abi from '../abi'
 
 export const ResultSchema = z.object({
   address: zhexstring,
@@ -26,11 +27,53 @@ export const ResultSchema = z.object({
 export const SnapshotSchema = z.object({
   totalSupply: z.bigint({ coerce: true }),
   stakingToken: zhexstring.optional(),
-  asset: zhexstring.optional()
+  asset: zhexstring.optional(),
+  REWARD_TOKEN: zhexstring.optional(),
+  periodFinish: z.bigint({ coerce: true }).optional(),
+  rewardRate: z.bigint({ coerce: true }).optional()
 })
 
 const SECONDS_PER_YEAR = 31_556_952
 const SECONDS_PER_WEEK = 604_800
+
+// The previous sequential scan included indices 0 through 20.
+const REWARD_TOKEN_SLOTS = 21
+
+async function readRewards(chainId: number, address: `0x${string}`, source: string, snapshot: z.infer<typeof SnapshotSchema>) {
+  const rpc = rpcs.next(chainId)
+  if (source === 'VeYFI') {
+    // SnapshotExtractor already reads all three gauge fields. Retry only missing fields.
+    const rewardToken = snapshot.REWARD_TOKEN ?? await rpc.readContract({
+      address, abi, functionName: 'REWARD_TOKEN'
+    }).catch(() => undefined)
+    if (!rewardToken || rewardToken === zeroAddress) return []
+
+    const periodFinish = snapshot.periodFinish ?? await rpc.readContract({ address, abi, functionName: 'periodFinish' })
+    const rate = snapshot.rewardRate ?? await rpc.readContract({ address, abi, functionName: 'rewardRate' })
+    const now = BigInt(Math.floor(Date.now() / 1000))
+    return [{ rewardToken, periodFinish, rate, duration: periodFinish > now ? periodFinish - now : 0n }]
+  }
+
+  const slots = await rpc.multicall({
+    contracts: Array.from({ length: REWARD_TOKEN_SLOTS }, (_, index) => ({
+      address, abi, functionName: 'rewardTokens', args: [BigInt(index)]
+    } as const))
+  })
+  const tokens: `0x${string}`[] = []
+  for (const slot of slots) {
+    if (slot.status === 'failure' || slot.result === zeroAddress) break
+    tokens.push(slot.result)
+  }
+  if (!tokens.length) return []
+
+  const data = await rpc.multicall({
+    contracts: tokens.map(token => ({ address, abi, functionName: 'rewardData', args: [token] } as const)),
+    allowFailure: false
+  })
+  return data.map(([periodFinish, rate, duration], index) => ({
+    rewardToken: tokens[index], periodFinish, rate, duration
+  }))
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default async function process(chainId: number, address: `0x${string}`, data: any) {
@@ -59,83 +102,8 @@ export default async function process(chainId: number, address: `0x${string}`, d
   const vaultToken = await fetchOrExtractErc20(chainId, vaultAddress)
   const { priceUsd: vaultPrice } = await fetchErc20PriceUsd(chainId, vaultAddress)
 
-  // Fetch reward tokens - VeYFI gauges use different interface
-  const rewardTokens: `0x${string}`[] = []
-
-  if (source === 'VeYFI') {
-    // VeYFI gauges use REWARD_TOKEN() (singular, uppercase)
-    try {
-      const token = await rpcs.next(chainId).readContract({
-        address,
-        functionName: 'REWARD_TOKEN',
-        abi: parseAbi(['function REWARD_TOKEN() view returns (address)'])
-      })
-      if (token !== zeroAddress) {
-        rewardTokens.push(token)
-      }
-    } catch {
-      // No reward token
-    }
-  } else {
-    // Juiced/V3 Staking use rewardTokens(uint256) (plural, with index)
-    let index = 0
-    while (true) {
-      try {
-        const token = await rpcs.next(chainId).readContract({
-          address,
-          functionName: 'rewardTokens',
-          args: [BigInt(index)],
-          abi: parseAbi(['function rewardTokens(uint256) view returns (address)'])
-        })
-
-        if (token === zeroAddress) break
-        rewardTokens.push(token)
-        index++
-
-        // Safety limit
-        if (index > 20) break
-      } catch {
-        break
-      }
-    }
-  }
-
-  // Process each reward token
-  const rewards = await Promise.all(rewardTokens.map(async (rewardToken) => {
-    // Fetch reward data - VeYFI uses individual functions, others use rewardData(address)
-    let periodFinish: bigint
-    let rate: bigint
-    let duration: bigint
-
-    if (source === 'VeYFI') {
-      // VeYFI gauges use individual functions
-      periodFinish = await rpcs.next(chainId).readContract({
-        address,
-        functionName: 'periodFinish',
-        abi: parseAbi(['function periodFinish() view returns (uint256)'])
-      })
-
-      rate = await rpcs.next(chainId).readContract({
-        address,
-        functionName: 'rewardRate',
-        abi: parseAbi(['function rewardRate() view returns (uint256)'])
-      })
-
-      // VeYFI doesn't have duration function, calculate from period
-      const now = BigInt(Math.floor(Date.now() / 1000))
-      duration = periodFinish > now ? periodFinish - now : 0n
-    } else {
-      // Juiced/V3 Staking use rewardData(address)
-      const rewardData = await rpcs.next(chainId).readContract({
-        address,
-        functionName: 'rewardData',
-        args: [rewardToken],
-        abi: parseAbi(['function rewardData(address) view returns (uint256 periodFinish, uint256 rate, uint256 duration, uint256 receivedReward)'])
-      })
-
-      ;[periodFinish, rate, duration] = rewardData
-    }
-
+  const rewardData = await readRewards(chainId, address, source, snapshot)
+  const rewards = await Promise.all(rewardData.map(async ({ rewardToken, periodFinish, rate, duration }) => {
     // Fetch reward token metadata
     const rewardTokenData = await fetchOrExtractErc20(chainId, rewardToken)
     const { priceUsd: rewardPrice } = await fetchErc20PriceUsd(chainId, rewardToken)

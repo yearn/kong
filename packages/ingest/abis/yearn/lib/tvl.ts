@@ -181,6 +181,7 @@ export async function _compute(vault: Thing, blockNumber: bigint, latest = false
 
 export async function extractTotalDelegatedAssets(chainId: number, vault: `0x${string}`, blockNumber: bigint) {
   const strategies = await extractWithdrawalQueue(chainId, vault, blockNumber)
+  if (strategies.length === 0) return 0n
   const delegatedAssets = await extractDelegatedAssets(chainId, strategies, blockNumber)
   return delegatedAssets.reduce((acc, { delegatedAssets }) => acc + delegatedAssets, 0n)
 }

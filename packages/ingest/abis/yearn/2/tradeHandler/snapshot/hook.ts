@@ -4,6 +4,8 @@ import { Tradeable, TradeableSchema, zhexstring } from 'lib/types'
 import db from '../../../../../db'
 import { throwOnMulticallError } from '../../../lib'
 
+type TradePair = Pick<Tradeable, 'strategy' | 'token'>
+
 export default async function process(chainId: number, address: `0x${string}`) {
   const tradeables = await fill(chainId, await project(chainId, address))
   return { tradeables }
@@ -23,7 +25,7 @@ async function project(chainId: number, tradeHandler: `0x${string}`) {
   [chainId, tradeHandler, topics])
   if(events.rows.length === 0) return []
 
-  const result: Partial<Tradeable>[] = []
+  const result: TradePair[] = []
 
   for (const event of events.rows) {
     const index = result.findIndex(r => r.strategy === zhexstring.parse(event.seller) && r.token === zhexstring.parse(event.tokenIn))
@@ -44,20 +46,22 @@ async function project(chainId: number, tradeHandler: `0x${string}`) {
   return result
 }
 
-async function fill(chainId: number, tradeables: Partial<Tradeable>[]) {
-  const contracts = tradeables.map(t => [
-    { address: t.token!, functionName: 'name', abi: parseAbi(['function name() view returns (string)']) },
-    { address: t.token!, functionName: 'symbol', abi: parseAbi(['function symbol() view returns (string)']) },
-    { address: t.token!, functionName: 'decimals', abi: parseAbi(['function decimals() view returns (uint256)']) },
-  ]).flat()
+async function fill(chainId: number, tradeables: TradePair[]) {
+  if (tradeables.length === 0) return []
+  const tokens = [...new Set(tradeables.map(t => t.token))]
+  const contracts = tokens.flatMap(address => [
+    { address, functionName: 'name', abi: parseAbi(['function name() view returns (string)']) },
+    { address, functionName: 'symbol', abi: parseAbi(['function symbol() view returns (string)']) },
+    { address, functionName: 'decimals', abi: parseAbi(['function decimals() view returns (uint256)']) },
+  ])
 
   const multicall = await rpcs.next(chainId).multicall({ contracts })
   throwOnMulticallError(multicall)
 
-  return tradeables.map((t, i) => TradeableSchema.parse({
-    ...t,
+  const metadata = new Map(tokens.map((token, i) => [token, {
     name: multicall[i * 3].result,
     symbol: multicall[i * 3 + 1].result,
     decimals: multicall[i * 3 + 2].result
-  }))
+  }] as const))
+  return tradeables.map(t => TradeableSchema.parse({ ...t, ...metadata.get(t.token) }))
 }

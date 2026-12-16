@@ -301,51 +301,40 @@ export async function extractDebts(chainId: number, vault: `0x${string}`, strate
     decimals: z.number({ coerce: true }).nullish()
   }).parse(snapshot.rows[0] || {})
 
-  if (asset && decimals && strategies) {
-    for (const strategy of strategies) {
-      const contracts: any[] = [
+  if (asset && decimals && strategies.length > 0) {
+    const contracts = strategies.flatMap(strategy => [
+      {
+        address: vault, functionName: 'strategies', args: [strategy],
+        abi: parseAbi(['function strategies(address) view returns (uint256, uint256, uint256, uint256)'])
+      },
+      {
+        address: strategy, functionName: 'performanceFee',
+        abi: parseAbi(['function performanceFee() view returns (uint16)'])
+      },
+      ...(allocator ? [
         {
-          address: vault, functionName: 'strategies', args: [strategy],
-          abi: parseAbi(['function strategies(address) view returns (uint256, uint256, uint256, uint256)'])
+          address: allocator, functionName: 'getStrategyTargetRatio', args: [strategy],
+          abi: parseAbi(['function getStrategyTargetRatio(address) view returns (uint256)'])
         },
         {
-          address: strategy, functionName: 'performanceFee',
-          abi: parseAbi(['function performanceFee() view returns (uint16)'])
+          address: allocator, functionName: 'getStrategyMaxRatio', args: [strategy],
+          abi: parseAbi(['function getStrategyMaxRatio(address) view returns (uint256)'])
         }
-      ]
+      ] : [])
+    ])
 
-      if (allocator) {
-        contracts.push(
-          {
-            address: allocator, functionName: 'getStrategyTargetRatio', args: [strategy],
-            abi: parseAbi(['function getStrategyTargetRatio(address) view returns (uint256)'])
-          },
-          {
-            address: allocator, functionName: 'getStrategyMaxRatio', args: [strategy],
-            abi: parseAbi(['function getStrategyMaxRatio(address) view returns (uint256)'])
-          }
-        )
-      }
-
-      const multicall = await rpcs.next(chainId).multicall({ contracts })
-
-      const [activation, lastReport, currentDebt, maxDebt] = multicall[0].result
-        ? multicall[0].result! as [bigint, bigint, bigint, bigint]
-        : [0n, 0n, 0n, 0n] as [bigint, bigint, bigint, bigint]
-
-      const performanceFee = multicall[1]?.result
-        ? BigInt(multicall[1].result as number)
-        : 0n
-
-      const targetDebtRatio = multicall[2]?.result
-        ? Number(multicall[2].result)
-        : undefined
-
-      const maxDebtRatio = multicall[3]?.result
-        ? Number(multicall[3].result)
-        : undefined
-
-      const price = await fetchErc20PriceUsd(chainId, asset)
+    const reads = await rpcs.next(chainId).multicall({ contracts })
+    const price = await fetchErc20PriceUsd(chainId, asset)
+    const width = allocator ? 4 : 2
+    for (const [index, strategy] of strategies.entries()) {
+      // Keep failed fields in their original slots, including across viem chunks.
+      const [params, fee, target, max] = reads.slice(index * width, (index + 1) * width)
+      const [activation, lastReport, currentDebt, maxDebt] = params.result
+        ? params.result as readonly [bigint, bigint, bigint, bigint]
+        : [0n, 0n, 0n, 0n]
+      const performanceFee = fee.result ? BigInt(fee.result as number) : 0n
+      const targetDebtRatio = target?.result ? Number(target.result) : undefined
+      const maxDebtRatio = max?.result ? Number(max.result) : undefined
 
       // V3 contracts don't track totalGain and totalLoss at the strategy level
       const totalGain = 0n
