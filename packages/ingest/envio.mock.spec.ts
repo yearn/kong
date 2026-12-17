@@ -6,7 +6,7 @@ import path from 'node:path'
 import abiutil from './abiutil'
 import { EvmLogSchema } from 'lib/types'
 import abi from './abis/yearn/2/vault/abi'
-import { fetchEnvioLogs, mapEnvioRow, partitionEnvioEvents, useEnvio, ENVIO_ENTITIES, isEnvioSourceTrusted, invalidateEnvioSource } from './envio'
+import { fetchEnvioLogs, mapEnvioRow, partitionEnvioEvents, useEnvio, ENVIO_ENTITIES, isEnvioSourceTrusted, invalidateEnvioSource, envioCoverage } from './envio'
 
 const { revoked } = vi.hoisted(() => ({ revoked: new Map<string, unknown>() }))
 vi.mock('lib/cache', () => ({ cache: {
@@ -17,7 +17,7 @@ vi.mock('lib/cache', () => ({ cache: {
 const signature = (event: { name: string, inputs: readonly { type: string }[] }) => `${event.name}(${event.inputs.map(input => input.type).join(',')})`
 
 describe('envio', function() {
-  beforeEach(() => { revoked.clear() })
+  beforeEach(() => { revoked.clear(); envioCoverage.clear() })
   afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
   it('matches every mapping and ABI input against the verified schema contract', async () => {
@@ -62,28 +62,40 @@ describe('envio', function() {
     expect(logs.map(log => log.topics[0])).to.deep.equal([toEventSelector(legacy), toEventSelector(modern)])
   })
 
-  const watched = (registrationBlock?: number) => {
+  const watched = (rows: Record<string, number> = {}) => {
     const request = vi.fn(async (_url: string, _init: { body: string }) => ({ ok: true, json: async () => ({
-      data: { WatchedContract_by_pk: registrationBlock === undefined ? null : { registrationBlock } }
+      data: { WatchedContract: Object.entries(rows).map(([id, registrationBlock]) => ({ id, registrationBlock })) }
     }) }))
     vi.stubGlobal('fetch', request)
     vi.stubEnv('USE_ENVIO', 'true'); vi.stubEnv('ENVIO_CHAINS', '1')
     return request
   }
   const vault = '0x0eD92e4225126578791303BF579F2853e7Fdca6B' as `0x${string}`
+  const other = '0x0000000000000000000000000000000000000003' as `0x${string}`
 
   it('trusts a contract only after the block Envio registered it', async () => {
-    const request = watched(100)
+    watched({ [`1_YearnV3Vault_${vault}`]: 100 })
     expect(await isEnvioSourceTrusted(1, vault.toLowerCase() as `0x${string}`, 'yearn/3/vault', 99n)).to.equal(false)
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 100n)).to.equal(false)
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(true)
-    expect(JSON.parse(request.mock.calls[0][1].body).variables).to.deep.equal({ id: `1_YearnV3Vault_${vault}` })
   })
 
   it('looks a contract up under the Envio contract that writes its ABI', async () => {
-    const request = watched(100)
+    watched({ [`1_YearnV2Vault_${vault}`]: 100 })
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/2/vault', 101n)).to.equal(true)
-    expect(JSON.parse(request.mock.calls[0][1].body).variables).to.deep.equal({ id: `1_YearnV2Vault_${vault}` })
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(false)
+  })
+
+  it('reads coverage for a whole chain in pages and reuses it across contracts', async () => {
+    const page = Array.from({ length: 1000 }, (_, index) => ({ id: `1_YearnV3Vault_${getAddress(pad(`0x${(index + 16).toString(16)}`, { size: 20 }))}`, registrationBlock: 1 }))
+    const request = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { WatchedContract: page } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { WatchedContract: [{ id: `1_YearnV3Vault_${vault}`, registrationBlock: 100 }] } }) })
+    vi.stubGlobal('fetch', request)
+    vi.stubEnv('USE_ENVIO', 'true'); vi.stubEnv('ENVIO_CHAINS', '1')
+    const results = await Promise.all([vault, page[0].id.split('_')[2], other].map(address => isEnvioSourceTrusted(1, address as `0x${string}`, 'yearn/3/vault', 101n)))
+    expect(results).to.deep.equal([true, true, false])
+    expect(request.mock.calls.map(call => JSON.parse(call[1].body).variables)).to.deep.equal([{ chainId: 1, offset: 0 }, { chainId: 1, offset: 1000 }])
   })
 
   it('keeps contracts Envio is not watching on RPC', async () => {
@@ -92,27 +104,29 @@ describe('envio', function() {
   })
 
   it('keeps ABIs without a watched Envio contract on RPC without asking Envio', async () => {
-    const request = watched(100)
+    const request = watched({ [`1_YearnV3Vault_${vault}`]: 100 })
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/registry', 101n)).to.equal(false)
     vexpect(request).not.toHaveBeenCalled()
   })
 
-  it('falls back to RPC when the coverage lookup fails', async () => {
-    watched(100)
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ errors: [{ message: 'field WatchedContract_by_pk not found' }] }) })))
+  it('falls back to RPC when the coverage lookup fails and retries it later', async () => {
+    vi.stubEnv('USE_ENVIO', 'true'); vi.stubEnv('ENVIO_CHAINS', '1')
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ errors: [{ message: 'field WatchedContract not found' }] }) })))
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(false)
       vexpect(warning).toHaveBeenCalledWith('ENVIO_RPC_FALLBACK', vexpect.objectContaining({ phase: 'coverage' }))
     } finally { warning.mockRestore() }
+    watched({ [`1_YearnV3Vault_${vault}`]: 100 })
+    expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(true)
   })
 
   it('retains revocation for the revoked source only', async () => {
-    watched(100)
+    watched({ [`1_YearnV3Vault_${vault}`]: 100, [`1_YearnV3Vault_${other}`]: 100 })
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 101n)).to.equal(true)
     await invalidateEnvioSource(1, vault, 'yearn/3/vault')
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 102n)).to.equal(false)
-    expect(await isEnvioSourceTrusted(1, '0x0000000000000000000000000000000000000003', 'yearn/3/vault', 102n)).to.equal(true)
+    expect(await isEnvioSourceTrusted(1, other, 'yearn/3/vault', 102n)).to.equal(true)
   })
 
   it('keeps unmapped events for RPC instead of silently discarding them', () => {
