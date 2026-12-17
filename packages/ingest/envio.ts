@@ -122,17 +122,37 @@ export const ENVIO_CONTRACTS: Record<string, string> = {
   'yearn/3/roleManager': 'YearnV3RoleManager'
 }
 
+export const envioCoverage = new Map<number, { at: number, blocks: Promise<Map<string, number>> }>()
+
+async function fetchWatchedContracts(chainId: number) {
+  const blocks = new Map<string, number>()
+  for (let offset = 0; ; offset += 1000) {
+    const response = await gql(`query ($chainId: Int!, $offset: Int!) {
+      WatchedContract(where: { chainId: { _eq: $chainId } }, order_by: { id: asc }, limit: 1000, offset: $offset) { id registrationBlock }
+    }`, { chainId, offset })
+    const rows = response.data?.WatchedContract
+    if (!Array.isArray(rows)) throw new Error('Envio response missing entity: WatchedContract')
+    for (const row of rows) blocks.set(row.id, Number(row.registrationBlock))
+    if (rows.length < 1000) return blocks
+  }
+}
+
+function watchedContracts(chainId: number) {
+  const hit = envioCoverage.get(chainId)
+  if (hit && Date.now() - hit.at < 3_600_000) return hit.blocks
+  const entry = { at: Date.now(), blocks: fetchWatchedContracts(chainId) }
+  envioCoverage.set(chainId, entry)
+  entry.blocks.catch(() => { if (envioCoverage.get(chainId) === entry) envioCoverage.delete(chainId) })
+  return entry.blocks
+}
+
 // Envio watches a discovered contract from its registering event and never
 // backfills, so chain progress alone does not prove a contract's history.
 export async function envioWatchedFrom(chainId: number, address: `0x${string}`, abiPath: string): Promise<bigint | undefined> {
   const contract = ENVIO_CONTRACTS[abiPath]
   if (!contract || !useEnvio(chainId)) return undefined
-  const id = `${chainId}_${contract}_${getAddress(address)}`
-  const block = await cache.wrap(`envioWatchedFrom:${id}`, async () => {
-    const response = await gql('query ($id: String!) { WatchedContract_by_pk(id: $id) { registrationBlock } }', { id })
-    return Number(response.data?.WatchedContract_by_pk?.registrationBlock ?? -1)
-  }, 3_600_000)
-  return block < 0 ? undefined : BigInt(block)
+  const block = (await watchedContracts(chainId)).get(`${chainId}_${contract}_${getAddress(address)}`)
+  return block === undefined ? undefined : BigInt(block)
 }
 
 function revocationKey(chainId: number, address: `0x${string}`, abiPath: string) {

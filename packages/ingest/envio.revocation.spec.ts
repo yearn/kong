@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { cache } from 'lib/cache'
 import { Queue } from 'bullmq'
-import { invalidateEnvioSource, isEnvioSourceTrusted } from './envio'
+import { envioCoverage, invalidateEnvioSource, isEnvioSourceTrusted } from './envio'
 
 describe('Redis-backed Envio coverage revocation', () => {
   it('persists without expiry across cache reconnect until the key is deleted', async () => {
@@ -10,7 +10,7 @@ describe('Redis-backed Envio coverage revocation', () => {
     const queue = new Queue('envio-revocation-spec', { connection: { host: process.env.REDIS_HOST || 'localhost', port: Number(process.env.REDIS_PORT || 6379) } })
     const client = await queue.client as unknown as { pttl(key: string): Promise<number> }
     vi.stubEnv('USE_ENVIO', 'true'); vi.stubEnv('ENVIO_CHAINS', '31337')
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { WatchedContract_by_pk: { registrationBlock: 0 } } }) })))
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ data: { WatchedContract: [{ id: `31337_YearnV3Vault_${source.address}`, registrationBlock: 0 }] } }) })))
     try {
       for (const key of await cache.keys(pattern)) await cache.del(key)
       expect(await isEnvioSourceTrusted(31337, source.address, source.abiPath, 1n)).toBe(true)
@@ -24,7 +24,7 @@ describe('Redis-backed Envio coverage revocation', () => {
       expect(await isEnvioSourceTrusted(31337, source.address, source.abiPath, 2n)).toBe(true)
     } finally {
       for (const key of await cache.keys(pattern)) await cache.del(key)
-      for (const key of await cache.keys('envioWatchedFrom:31337_*')) await cache.del(key)
+      envioCoverage.clear()
       await queue.close()
       vi.unstubAllEnvs(); vi.unstubAllGlobals()
     }
