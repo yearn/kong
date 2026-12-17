@@ -8,7 +8,7 @@ still read Kong's database.
 ## Configuration
 
 Set `USE_ENVIO=true`, `ENVIO_CHAINS`, `ENVIO_GRAPHQL_URL`, and
-`ENVIO_HASURA_ADMIN_SECRET`. `ENVIO_AUDIT_RATE` (default `0.05`) is the share of
+`ENVIO_PASSWORD`. `ENVIO_AUDIT_RATE` (default `0.05`) is the share of
 Envio-served chunks whose mapped events are all rechecked against RPC.
 
 ## Source coverage
