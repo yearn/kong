@@ -197,8 +197,9 @@ async function gql(query: string, variables?: Record<string, unknown>): Promise<
         },
         body: JSON.stringify({ query, variables })
       })
-      if (response.status === 429 && attempt < 4) {
-        await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt * (1 + Math.random())))
+      if (response.status === 429 && attempt < 8) {
+        const reset = Number(response.headers.get('x-ratelimit-reset')) || 2 ** attempt
+        await new Promise(resolve => setTimeout(resolve, reset * 1000 + Math.random() * 1000))
         continue
       }
       if (!response.ok) throw new Error(`Envio GraphQL request failed: ${response.status} ${await response.text()}`)
