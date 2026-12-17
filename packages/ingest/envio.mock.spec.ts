@@ -6,7 +6,7 @@ import path from 'node:path'
 import abiutil from './abiutil'
 import { EvmLogSchema } from 'lib/types'
 import abi from './abis/yearn/2/vault/abi'
-import { fetchEnvioLogs, mapEnvioRow, partitionEnvioEvents, useEnvio, ENVIO_ENTITIES, isEnvioSourceTrusted, invalidateEnvioSource, envioCoverage } from './envio'
+import { fetchEnvioLogs, mapEnvioRow, partitionEnvioEvents, useEnvio, ENVIO_ENTITIES, isEnvioSourceTrusted, invalidateEnvioSource, envioCoverage, envioProgressBlock } from './envio'
 
 const { revoked } = vi.hoisted(() => ({ revoked: new Map<string, unknown>() }))
 vi.mock('lib/cache', () => ({ cache: {
@@ -127,6 +127,34 @@ describe('envio', function() {
     await invalidateEnvioSource(1, vault, 'yearn/3/vault')
     expect(await isEnvioSourceTrusted(1, vault, 'yearn/3/vault', 102n)).to.equal(false)
     expect(await isEnvioSourceTrusted(1, other, 'yearn/3/vault', 102n)).to.equal(true)
+  })
+
+  it('retries Envio rate limits instead of falling back to RPC', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const request = vi.fn()
+        .mockResolvedValueOnce({ ok: false, status: 429, text: async () => '' })
+        .mockResolvedValueOnce({ ok: false, status: 429, text: async () => '' })
+        .mockResolvedValue({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
+      vi.stubGlobal('fetch', request)
+      const progress = envioProgressBlock(1)
+      await vi.runAllTimersAsync()
+      expect(await progress).to.equal(100n)
+      expect(request.mock.calls).to.have.length(3)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('caps concurrent Envio requests', async () => {
+    let active = 0, peak = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      peak = Math.max(peak, ++active)
+      await new Promise(resolve => setTimeout(resolve, 1))
+      active--
+      return { ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) }
+    }))
+    const results = await Promise.all(Array.from({ length: 30 }, () => envioProgressBlock(1)))
+    expect(results.every(block => block === 100n)).to.equal(true)
+    expect(peak).to.equal(8)
   })
 
   it('keeps unmapped events for RPC instead of silently discarding them', () => {

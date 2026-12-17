@@ -179,22 +179,40 @@ export async function invalidateEnvioSource(chainId: number, address: `0x${strin
   await cache.set(revocationKey(chainId, address, abiPath), true, 0)
 }
 
+const ENVIO_CONCURRENCY = 8
+let envioActive = 0
+const envioWaiting: (() => void)[] = []
+
 async function gql(query: string, variables?: Record<string, unknown>): Promise<any> {
-  const response = await fetch(process.env.ENVIO_GRAPHQL_URL || '', {
-    method: 'POST',
-    signal: AbortSignal.timeout(30_000),
-    headers: {
-      'content-type': 'application/json',
-      ...(process.env.ENVIO_PASSWORD ? { authorization: `Bearer ${process.env.ENVIO_PASSWORD}` } : {})
-    },
-    body: JSON.stringify({ query, variables })
-  })
-  if (!response.ok) throw new Error(`Envio GraphQL request failed: ${response.status} ${await response.text()}`)
-  const result = await response.json()
-  if (result.errors?.length) {
-    throw new Error(result.errors.map((error: any) => error.message || String(error)).join('; '))
+  if (envioActive < ENVIO_CONCURRENCY) envioActive++
+  else await new Promise<void>(resolve => envioWaiting.push(resolve))
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const response = await fetch(process.env.ENVIO_GRAPHQL_URL || '', {
+        method: 'POST',
+        signal: AbortSignal.timeout(30_000),
+        headers: {
+          'content-type': 'application/json',
+          ...(process.env.ENVIO_PASSWORD ? { authorization: `Bearer ${process.env.ENVIO_PASSWORD}` } : {})
+        },
+        body: JSON.stringify({ query, variables })
+      })
+      if (response.status === 429 && attempt < 4) {
+        await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt * (1 + Math.random())))
+        continue
+      }
+      if (!response.ok) throw new Error(`Envio GraphQL request failed: ${response.status} ${await response.text()}`)
+      const result = await response.json()
+      if (result.errors?.length) {
+        throw new Error(result.errors.map((error: any) => error.message || String(error)).join('; '))
+      }
+      return result
+    }
+  } finally {
+    const next = envioWaiting.shift()
+    if (next) next()
+    else envioActive--
   }
-  return result
 }
 
 export async function envioProgressBlock(chainId: number): Promise<bigint> {
