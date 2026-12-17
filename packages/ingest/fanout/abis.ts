@@ -79,7 +79,7 @@ export default class AbisFanout {
     const [dust, idleStrategies] = replay ? [new Set<string>(), new Set<string>()]
       : await Promise.all([findFreshDust(), findIdleV2Strategies(DUST_REFRESH)])
     const eventSource = replay ? () => true
-      : await findEventSources(await activeYearnVaults((await things.get({ label: 'vault', filter: [] }))
+      : await findEventSources(await activeYearnVaults((await things.get({ label: 'vault', filter: [], skip: false, only: false }))
         .filter(thing => (chains.map(chain => chain.id) as number[]).includes(thing.chainId))))
 
     const webhookCollector = new WebhookCollector()

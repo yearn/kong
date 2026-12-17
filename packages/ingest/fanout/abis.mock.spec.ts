@@ -139,7 +139,7 @@ describe('ABI fanout vault eligibility', () => {
 
 describe('ABI fanout events TVL gate', () => {
   const snapshots = (rows: object[]) => query.mockImplementation(async (sql: string) =>
-    ({ rows: sql.includes("hook->'strategies'") ? rows : [] }))
+    ({ rows: sql.includes('hook->\'strategies\'') ? rows : [] }))
   const things = (byLabel: Record<string, object[]>) => getThings.mockImplementation(async ({ label }: { label: string }) => byLabel[label] ?? [])
 
   it('extracts events only for vaults at or above the threshold or without a known tvl', async () => {
