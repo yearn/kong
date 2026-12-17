@@ -133,14 +133,30 @@ describe('envio', function() {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const request = vi.fn()
-        .mockResolvedValueOnce({ ok: false, status: 429, text: async () => '' })
-        .mockResolvedValueOnce({ ok: false, status: 429, text: async () => '' })
+        .mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers(), text: async () => '' })
+        .mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers(), text: async () => '' })
         .mockResolvedValue({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
       vi.stubGlobal('fetch', request)
       const progress = envioProgressBlock(1)
       await vi.runAllTimersAsync()
       expect(await progress).to.equal(100n)
       expect(request.mock.calls).to.have.length(3)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('waits for the Envio rate limit window to reset before retrying', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const request = vi.fn()
+        .mockResolvedValueOnce({ ok: false, status: 429, headers: new Headers({ 'x-ratelimit-reset': '30' }), text: async () => '' })
+        .mockResolvedValue({ ok: true, json: async () => ({ data: { chain_metadata: [{ chain_id: 1, latest_processed_block: 100 }] } }) })
+      vi.stubGlobal('fetch', request)
+      const progress = envioProgressBlock(1)
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(request.mock.calls).to.have.length(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await progress).to.equal(100n)
+      expect(request.mock.calls).to.have.length(2)
     } finally { vi.useRealTimers() }
   })
 
