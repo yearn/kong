@@ -8,7 +8,7 @@ export default defineConfig({
     compatibilityDate: '2026-11-10',
     compatibilityFlags: ['nodejs_compat'],
     assets: { htmlHandling: 'none', notFoundHandling: 'none' },
-    workersDev: true,
+    workersDev: mode === 'preview',
     placement: { region: 'aws:us-east-2' },
     limits: { cpuMs: 300_000 },
     env: {
