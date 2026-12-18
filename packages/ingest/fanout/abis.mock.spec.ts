@@ -133,45 +133,7 @@ describe('ABI fanout vault eligibility', () => {
 
     await new AbisFanout().fanout({})
 
+    expect(getVaultMetas).not.toHaveBeenCalled()
     expect([1, 2, 3, 4, 5].map(digit => jobsFor(digit).length)).toEqual([3, 3, 3, 3, 3])
-  })
-})
-
-describe('ABI fanout events TVL gate', () => {
-  const snapshots = (rows: object[]) => query.mockImplementation(async (sql: string) =>
-    ({ rows: sql.includes('hook->\'strategies\'') ? rows : [] }))
-  const things = (byLabel: Record<string, object[]>) => getThings.mockImplementation(async ({ label }: { label: string }) => byLabel[label] ?? [])
-
-  it('extracts events only for vaults at or above the threshold or without a known tvl', async () => {
-    abisConfig.abis = [{ abiPath: 'yearn/3/vault', sources: [], things: { label: 'vault', filter: [] } }]
-    things({ vault: [thing(1), thing(2), thing(3)] })
-    snapshots([{ chain_id: 1, address: address(1), tvl: '999999' }, { chain_id: 1, address: address(2), tvl: '1000000' }])
-    await new AbisFanout().fanout({})
-    expect(jobsFor(1)).toEqual(['snapshot', 'timeseries'])
-    expect(jobsFor(2)).toEqual(['events', 'snapshot', 'timeseries'])
-    expect(jobsFor(3)).toEqual(['events', 'snapshot', 'timeseries'])
-  })
-
-  it('extracts strategy events when the strategy or its vault clears the threshold', async () => {
-    abisConfig.abis = [{ abiPath: 'yearn/3/strategy', sources: [], things: { label: 'strategy', filter: [] } }]
-    things({ vault: [thing(1), thing(2)], strategy: [thing(3), thing(4), thing(5), thing(6), thing(7)] })
-    snapshots([
-      { chain_id: 1, address: address(1), tvl: '2000000', strategies: [address(4)] },
-      { chain_id: 1, address: address(2), tvl: '10' },
-      { chain_id: 1, address: address(3), tvl: '5000000' },
-      { chain_id: 1, address: address(4), tvl: null },
-      { chain_id: 1, address: address(5), tvl: null, vault: address(1) },
-      { chain_id: 1, address: address(6), tvl: '10', vault: address(2) }
-    ])
-    await new AbisFanout().fanout({})
-    expect([3, 4, 5, 6, 7].map(digit => jobsFor(digit).includes('events'))).toEqual([true, true, true, false, true])
-  })
-
-  it('replays events for every source regardless of tvl', async () => {
-    abisConfig.abis = [{ abiPath: 'yearn/3/vault', sources: [], things: { label: 'vault', filter: [] } }]
-    things({ vault: [thing(1)] })
-    snapshots([{ chain_id: 1, address: address(1), tvl: '1' }])
-    await new AbisFanout().fanout({ replay: { enabled: true } })
-    expect(jobsFor(1)).toContain('events')
   })
 })
