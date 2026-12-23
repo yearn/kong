@@ -21,6 +21,17 @@ async function findFreshDust(): Promise<Set<string>> {
   return new Set(result.rows.map(row => `${row.chain_id}:${row.address}`))
 }
 
+const toKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
+
+async function findStrategies(vaults: Set<string>): Promise<Set<string>> {
+  const result = await db.query<{ chain_id: number, address: string, strategies: string[] | null }>(`
+  SELECT chain_id, address, hook->'strategies' AS strategies FROM snapshot
+  WHERE (chain_id, address) IN (SELECT chain_id, address FROM thing WHERE label = 'vault')`)
+  return new Set(result.rows
+    .filter(row => vaults.has(toKey(row.chain_id, row.address)))
+    .flatMap(row => (row.strategies ?? []).map(strategy => toKey(row.chain_id, strategy))))
+}
+
 async function activeYearnVaults(vaults: Thing[]): Promise<Thing[]> {
   const chainIds = [...new Set(vaults.map(vault => vault.chainId))]
   const metas = new Map(await Promise.all(
@@ -53,6 +64,11 @@ export default class AbisFanout {
 
     const [dust, idleStrategies] = replay ? [new Set<string>(), new Set<string>()]
       : await Promise.all([findFreshDust(), findIdleV2Strategies(DUST_REFRESH)])
+    const chainIds = chains.map(chain => chain.id) as number[]
+    const vaults = await activeYearnVaults((await things.get({ label: 'vault', filter: [], skip: false, only: false }))
+      .filter(thing => chainIds.includes(thing.chainId)))
+    const active = new Set(vaults.map(vault => toKey(vault.chainId, vault.address)))
+    const strategies = await findStrategies(active)
 
     const webhookCollector = new WebhookCollector()
 
@@ -69,9 +85,10 @@ export default class AbisFanout {
       }
 
       if (abi.things) {
-        const chainIds = chains.map(chain => chain.id) as number[]
         const listed = (await things.get(abi.things)).filter(thing => chainIds.includes(thing.chainId))
-        const _things = abi.things.label === 'vault' ? await activeYearnVaults(listed) : listed
+        const _things = abi.things.label === 'vault'
+          ? listed.filter(thing => [active, strategies].some(set => set.has(toKey(thing.chainId, thing.address))))
+          : listed
         for (const _thing of _things) {
           console.info('🤝', 'thing', 'abiPath', abi.abiPath, _thing.chainId, _thing.address)
           const _data = {
@@ -86,7 +103,10 @@ export default class AbisFanout {
               skip: false,
               only: false
             } }
-          await mq.add(mq.job.fanout.events, _data)
+          // A strategy's vault thing would mark blocks as read that its strategy thing still needs.
+          if (abi.things.label !== 'vault' || active.has(toKey(_thing.chainId, _thing.address))) {
+            await mq.add(mq.job.fanout.events, _data)
+          }
           const key = `${_thing.chainId}:${_thing.address}`
           const defer = abi.abiPath === 'yearn/2/strategy' ? idleStrategies.has(key) : dust.has(key)
           if (!defer) {

@@ -17,6 +17,7 @@ import { getStrategyMeta, getTokenMeta, getVaultMeta } from '../../../lib/meta'
 import { getRiskScore } from '../../../lib/risk'
 import { Roles } from '../../../lib/types'
 import accountantAbi from '../../accountant/abi'
+import { registerStrategy } from '../event/StrategyChanged/hook'
 
 export const CompositionSchema = z.object({
   address: zhexstring,
@@ -141,6 +142,8 @@ export default async function process(chainId: number, address: `0x${string}`, d
     }
   }
 
+  await registerMissingStrategies(chainId, strategies)
+
   const sparklines = {
     tvl: await getSparkline(chainId, address, 'tvl-c', 'tvl'),
     apy: await getSparkline(chainId, address, 'apy-bwd-delta-pps', 'net')
@@ -217,6 +220,20 @@ export async function projectStrategies(chainId: number, vault: `0x${string}`, b
   }
 
   return result
+}
+
+// A vault's StrategyChanged log can be missing, so a strategy can reach the
+// vault's default queue without ever becoming a thing.
+export async function registerMissingStrategies(chainId: number, strategies: `0x${string}`[]) {
+  for (const strategy of strategies) {
+    if (await things.exist(chainId, strategy, 'vault')) continue
+    try {
+      await registerStrategy(chainId, strategy)
+    } catch (error) {
+      console.error('🤬', '!registerStrategy', chainId, strategy, error)
+      sentry.captureException(error, { tags: { component: 'ingest', hook: 'vault.snapshot.registerStrategy' }, extra: { chainId, strategy } })
+    }
+  }
 }
 
 export async function projectDebtAllocator(chainId: number, vault: `0x${string}`) {
