@@ -21,28 +21,38 @@ async function findFreshDust(): Promise<Set<string>> {
   return new Set(result.rows.map(row => `${row.chain_id}:${row.address}`))
 }
 
-async function findEventSources(vaults: Thing[]): Promise<(thing: Thing, label: string) => boolean> {
-  const min = Number(process.env.EVENTS_MIN_TVL_USD ?? 1_000_000)
-  const result = await db.query(`
+type SnapshotRow = { chain_id: number, address: string, tvl: string | null, vault: string | null, strategies: string[] | null }
+
+const toKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
+
+async function getThingSnapshots(): Promise<Map<string, SnapshotRow>> {
+  const result = await db.query<SnapshotRow>(`
   SELECT chain_id, address, (hook->'tvl'->>'close')::numeric AS tvl, snapshot->>'vault' AS vault, hook->'strategies' AS strategies
   FROM snapshot
   WHERE (chain_id, address) IN (SELECT chain_id, address FROM thing WHERE label IN ('vault', 'strategy'))`)
-  const key = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
-  const snapshots = new Map(result.rows.map(row => [key(row.chain_id, row.address), row]))
-  const kept = new Set<string>()
-  const strategies = new Set<string>()
-  for (const vault of vaults) {
-    const row = snapshots.get(key(vault.chainId, vault.address))
-    if (row?.tvl != null && Number(row.tvl) < min) continue
-    kept.add(key(vault.chainId, vault.address))
-    for (const strategy of row?.strategies ?? []) strategies.add(key(vault.chainId, strategy))
-  }
+  return new Map(result.rows.map(row => [toKey(row.chain_id, row.address), row]))
+}
+
+function strategiesOf(vaults: Thing[], snapshots: Map<string, SnapshotRow>): Set<string> {
+  return new Set(vaults.flatMap(vault =>
+    (snapshots.get(toKey(vault.chainId, vault.address))?.strategies ?? []).map(strategy => toKey(vault.chainId, strategy))
+  ))
+}
+
+function findEventSources(vaults: Thing[], snapshots: Map<string, SnapshotRow>): (thing: Thing, label: string) => boolean {
+  const min = Number(process.env.EVENTS_MIN_TVL_USD ?? 1_000_000)
+  const keptVaults = vaults.filter(vault => {
+    const tvl = snapshots.get(toKey(vault.chainId, vault.address))?.tvl
+    return tvl == null || Number(tvl) >= min
+  })
+  const kept = new Set(keptVaults.map(vault => toKey(vault.chainId, vault.address)))
+  const strategies = strategiesOf(keptVaults, snapshots)
   return (thing, label) => {
-    const id = key(thing.chainId, thing.address)
+    const id = toKey(thing.chainId, thing.address)
     if (label === 'vault') return kept.has(id)
     if (label !== 'strategy') return true
     const row = snapshots.get(id)
-    return !row || Number(row.tvl ?? 0) >= min || strategies.has(id) || (!!row.vault && kept.has(key(thing.chainId, row.vault)))
+    return !row || Number(row.tvl ?? 0) >= min || strategies.has(id) || (!!row.vault && kept.has(toKey(thing.chainId, row.vault)))
   }
 }
 
@@ -78,9 +88,15 @@ export default class AbisFanout {
 
     const [dust, idleStrategies] = replay ? [new Set<string>(), new Set<string>()]
       : await Promise.all([findFreshDust(), findIdleV2Strategies(DUST_REFRESH)])
-    const eventSource = replay ? () => true
-      : await findEventSources(await activeYearnVaults((await things.get({ label: 'vault', filter: [], skip: false, only: false }))
-        .filter(thing => (chains.map(chain => chain.id) as number[]).includes(thing.chainId))))
+    const chainIds = chains.map(chain => chain.id) as number[]
+    const vaults = await activeYearnVaults((await things.get({ label: 'vault', filter: [], skip: false, only: false }))
+      .filter(thing => chainIds.includes(thing.chainId)))
+    const active = new Set(vaults.map(vault => toKey(vault.chainId, vault.address)))
+    const snapshots = await getThingSnapshots()
+    const strategies = strategiesOf(vaults, snapshots)
+    const eventSource = replay
+      ? (thing: Thing, label: string) => label !== 'vault' || active.has(toKey(thing.chainId, thing.address))
+      : findEventSources(vaults, snapshots)
 
     const webhookCollector = new WebhookCollector()
 
@@ -97,9 +113,10 @@ export default class AbisFanout {
       }
 
       if (abi.things) {
-        const chainIds = chains.map(chain => chain.id) as number[]
         const listed = (await things.get(abi.things)).filter(thing => chainIds.includes(thing.chainId))
-        const _things = abi.things.label === 'vault' ? await activeYearnVaults(listed) : listed
+        const _things = abi.things.label === 'vault'
+          ? listed.filter(thing => [active, strategies].some(set => set.has(toKey(thing.chainId, thing.address))))
+          : listed
         for (const _thing of _things) {
           console.info('🤝', 'thing', 'abiPath', abi.abiPath, _thing.chainId, _thing.address)
           const _data = {

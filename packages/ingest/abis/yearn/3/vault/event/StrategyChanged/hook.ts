@@ -16,6 +16,10 @@ export default async function process(chainId: number, address: `0x${string}`, d
     args: z.object({ strategy: EvmAddressSchema })
   }).parse(data)
 
+  await registerStrategy(chainId, strategy, blockNumber)
+}
+
+export async function registerStrategy(chainId: number, strategy: `0x${string}`, blockNumber?: bigint) {
   const {
     number: inceptBlock,
     timestamp: inceptTime
@@ -45,7 +49,7 @@ export default async function process(chainId: number, address: `0x${string}`, d
   const apiVersion = strategyCheck[5].status === 'success' ? strategyCheck[5].result as string : undefined
 
   if (isTokenizedStrategy) {
-    mq.add(mq.job.load.thing, ThingSchema.parse({
+    await mq.add(mq.job.load.thing, ThingSchema.parse({
       chainId,
       address: strategy,
       label: 'strategy',
@@ -59,7 +63,7 @@ export default async function process(chainId: number, address: `0x${string}`, d
       }
     }))
 
-    mq.add(mq.job.load.thing, ThingSchema.parse({
+    await mq.add(mq.job.load.thing, ThingSchema.parse({
       chainId,
       address: strategy,
       label: 'vault',
@@ -73,7 +77,7 @@ export default async function process(chainId: number, address: `0x${string}`, d
       }
     }))
   } else {
-    mq.add(mq.job.load.thing, ThingSchema.parse({
+    await mq.add(mq.job.load.thing, ThingSchema.parse({
       chainId,
       address: strategy,
       label: 'vault',

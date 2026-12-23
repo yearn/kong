@@ -38,7 +38,7 @@ beforeEach(() => {
   findBusyMatch.mockReset().mockResolvedValue(undefined)
   captureMessage.mockReset()
   abisConfig.abis = []
-  getThings.mockReset()
+  getThings.mockReset().mockResolvedValue([])
   getVaultMetas.mockReset().mockResolvedValue({})
   query.mockReset().mockResolvedValue({ rows: [] })
 })
@@ -78,7 +78,6 @@ describe('ABI fanout dust gate', () => {
   it('replays every vault regardless of tvl', async () => {
     await new AbisFanout().fanout({ replay: { enabled: true } })
 
-    expect(query).not.toHaveBeenCalled()
     expect(jobsFor(1)).toEqual(['events', 'snapshot', 'timeseries'])
   })
 })
@@ -99,8 +98,8 @@ describe('v2 strategy cadence', () => {
   it('refreshes historical replays regardless of the last idle observation', async () => {
     abisConfig.abis = [abi]
     getThings.mockResolvedValue([thing(1)])
+    query.mockResolvedValue({ rows: [{ chain_id: 1, address: address(1) }] })
     await new AbisFanout().fanout({ replay: { enabled: true } })
-    expect(query).not.toHaveBeenCalled()
     expect(jobsFor(1)).toEqual(['events', 'snapshot', 'timeseries'])
   })
 })
@@ -126,6 +125,26 @@ describe('ABI fanout vault eligibility', () => {
     expect(jobsFor(1)).toEqual(['events', 'snapshot', 'timeseries'])
     expect(jobsFor(5)).toEqual(['events', 'snapshot', 'timeseries'])
     expect([2, 3, 4].flatMap(jobsFor)).toEqual([])
+  })
+
+  it.each([{}, { replay: { enabled: true } }])('refreshes the strategies of active vaults without crawling their events, %o', async data => {
+    abisConfig.abis = [vaultAbi('vault')]
+    getThings.mockResolvedValue([thing(1), thing(2, {}), thing(3), thing(4, {}), thing(5), thing(6, {})])
+    getVaultMetas.mockResolvedValue({
+      [address(3)]: { isRetired: true, isHidden: false },
+      [address(5)]: { isRetired: true, isHidden: false }
+    })
+    query.mockImplementation(async (sql: string) => ({ rows: sql.includes('hook->\'strategies\'') ? [
+      { chain_id: 1, address: address(1), tvl: '2000000', strategies: [address(2), address(3)] },
+      { chain_id: 1, address: address(5), tvl: '2000000', strategies: [address(4)] }
+    ] : [] }))
+
+    await new AbisFanout().fanout(data)
+
+    expect(jobsFor(1)).toEqual(['events', 'snapshot', 'timeseries'])
+    expect(jobsFor(2)).toEqual(['snapshot', 'timeseries'])
+    expect(jobsFor(3)).toEqual(['snapshot', 'timeseries'])
+    expect([4, 5, 6].flatMap(jobsFor)).toEqual([])
   })
 
   it('leaves non-vault things alone', async () => {
