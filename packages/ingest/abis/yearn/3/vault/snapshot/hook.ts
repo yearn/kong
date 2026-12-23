@@ -222,8 +222,8 @@ export async function projectStrategies(chainId: number, vault: `0x${string}`, b
   return result
 }
 
-// StrategyChanged is not read for vaults under EVENTS_MIN_TVL_USD, so a strategy
-// can reach the vault's default queue without ever becoming a thing.
+// A vault's StrategyChanged log can be missing, so a strategy can reach the
+// vault's default queue without ever becoming a thing.
 export async function registerMissingStrategies(chainId: number, strategies: `0x${string}`[]) {
   for (const strategy of strategies) {
     if (await things.exist(chainId, strategy, 'vault')) continue

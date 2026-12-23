@@ -21,39 +21,15 @@ async function findFreshDust(): Promise<Set<string>> {
   return new Set(result.rows.map(row => `${row.chain_id}:${row.address}`))
 }
 
-type SnapshotRow = { chain_id: number, address: string, tvl: string | null, vault: string | null, strategies: string[] | null }
-
 const toKey = (chainId: number, address: string) => `${chainId}:${address.toLowerCase()}`
 
-async function getThingSnapshots(): Promise<Map<string, SnapshotRow>> {
-  const result = await db.query<SnapshotRow>(`
-  SELECT chain_id, address, (hook->'tvl'->>'close')::numeric AS tvl, snapshot->>'vault' AS vault, hook->'strategies' AS strategies
-  FROM snapshot
-  WHERE (chain_id, address) IN (SELECT chain_id, address FROM thing WHERE label IN ('vault', 'strategy'))`)
-  return new Map(result.rows.map(row => [toKey(row.chain_id, row.address), row]))
-}
-
-function strategiesOf(vaults: Thing[], snapshots: Map<string, SnapshotRow>): Set<string> {
-  return new Set(vaults.flatMap(vault =>
-    (snapshots.get(toKey(vault.chainId, vault.address))?.strategies ?? []).map(strategy => toKey(vault.chainId, strategy))
-  ))
-}
-
-function findEventSources(vaults: Thing[], snapshots: Map<string, SnapshotRow>): (thing: Thing, label: string) => boolean {
-  const min = Number(process.env.EVENTS_MIN_TVL_USD ?? 1_000_000)
-  const keptVaults = vaults.filter(vault => {
-    const tvl = snapshots.get(toKey(vault.chainId, vault.address))?.tvl
-    return tvl == null || Number(tvl) >= min
-  })
-  const kept = new Set(keptVaults.map(vault => toKey(vault.chainId, vault.address)))
-  const strategies = strategiesOf(keptVaults, snapshots)
-  return (thing, label) => {
-    const id = toKey(thing.chainId, thing.address)
-    if (label === 'vault') return kept.has(id)
-    if (label !== 'strategy') return true
-    const row = snapshots.get(id)
-    return !row || Number(row.tvl ?? 0) >= min || strategies.has(id) || (!!row.vault && kept.has(toKey(thing.chainId, row.vault)))
-  }
+async function findStrategies(vaults: Set<string>): Promise<Set<string>> {
+  const result = await db.query<{ chain_id: number, address: string, strategies: string[] | null }>(`
+  SELECT chain_id, address, hook->'strategies' AS strategies FROM snapshot
+  WHERE (chain_id, address) IN (SELECT chain_id, address FROM thing WHERE label = 'vault')`)
+  return new Set(result.rows
+    .filter(row => vaults.has(toKey(row.chain_id, row.address)))
+    .flatMap(row => (row.strategies ?? []).map(strategy => toKey(row.chain_id, strategy))))
 }
 
 async function activeYearnVaults(vaults: Thing[]): Promise<Thing[]> {
@@ -92,11 +68,7 @@ export default class AbisFanout {
     const vaults = await activeYearnVaults((await things.get({ label: 'vault', filter: [], skip: false, only: false }))
       .filter(thing => chainIds.includes(thing.chainId)))
     const active = new Set(vaults.map(vault => toKey(vault.chainId, vault.address)))
-    const snapshots = await getThingSnapshots()
-    const strategies = strategiesOf(vaults, snapshots)
-    const eventSource = replay
-      ? (thing: Thing, label: string) => label !== 'vault' || active.has(toKey(thing.chainId, thing.address))
-      : findEventSources(vaults, snapshots)
+    const strategies = await findStrategies(active)
 
     const webhookCollector = new WebhookCollector()
 
@@ -131,7 +103,10 @@ export default class AbisFanout {
               skip: false,
               only: false
             } }
-          if (eventSource(_thing, abi.things.label)) await mq.add(mq.job.fanout.events, _data)
+          // A strategy's vault thing would mark blocks as read that its strategy thing still needs.
+          if (abi.things.label !== 'vault' || active.has(toKey(_thing.chainId, _thing.address))) {
+            await mq.add(mq.job.fanout.events, _data)
+          }
           const key = `${_thing.chainId}:${_thing.address}`
           const defer = abi.abiPath === 'yearn/2/strategy' ? idleStrategies.has(key) : dust.has(key)
           if (!defer) {
