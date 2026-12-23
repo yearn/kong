@@ -14,7 +14,7 @@ const { add, multicall, readContract, query, price } = vi.hoisted(() => ({
 vi.mock('lib', () => ({ mq: { add, job: { load: { snapshot: 'load:snapshot' } } } }))
 vi.mock('lib/blocks', () => ({ getBlock: async () => ({ number: 123n, timestamp: 1000n }) }))
 vi.mock('lib/rpcs', () => ({ rpcs: { next: () => ({ multicall, readContract }) } }))
-vi.mock('../db', () => ({ default: { query }, getSparkline: async () => [] }))
+vi.mock('../db', () => ({ default: { query }, some: async () => true, getSparkline: async () => [] }))
 vi.mock('../prices', () => ({ fetchErc20PriceUsd: price }))
 vi.mock('../abis/yearn/lib', () => ({
   fetchOrExtractErc20: async () => ({ name: 'Token', symbol: 'T', decimals: 0n })
