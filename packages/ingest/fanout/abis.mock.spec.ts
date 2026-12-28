@@ -109,22 +109,24 @@ describe('ABI fanout vault eligibility', () => {
 
   beforeEach(() => {
     getThings.mockResolvedValue([
-      thing(1), thing(2, {}), thing(3), thing(4, { origin: 'yearn' }), thing(5, { origin: 'yearn' })
+      thing(1), thing(2, {}), thing(3), thing(4, { origin: 'yearn' }), thing(5, { origin: 'yearn' }), thing(6)
     ])
     getVaultMetas.mockResolvedValue({
       [address(3)]: { isRetired: true, isHidden: false },
-      [address(4)]: { isRetired: false, isHidden: true }
+      [address(4)]: { isRetired: false, isHidden: true },
+      [address(6)]: { isRetired: true, isHidden: true }
     })
   })
 
-  it('fans out only yearn vaults that are neither retired nor hidden', async () => {
+  it('fans out yearn vaults that are not retired, hidden ones included', async () => {
     abisConfig.abis = [vaultAbi('vault')]
 
     await new AbisFanout().fanout({ replay: { enabled: true } })
 
     expect(jobsFor(1)).toEqual(['events', 'snapshot', 'timeseries'])
     expect(jobsFor(5)).toEqual(['events', 'snapshot', 'timeseries'])
-    expect([2, 3, 4].flatMap(jobsFor)).toEqual([])
+    expect(jobsFor(4)).toEqual(['events', 'snapshot', 'timeseries'])
+    expect([2, 3, 6].flatMap(jobsFor)).toEqual([])
   })
 
   it.each([{}, { replay: { enabled: true } }])('refreshes the strategies of active vaults without crawling their events, %o', async data => {
