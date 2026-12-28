@@ -40,7 +40,7 @@ async function activeYearnVaults(vaults: Thing[]): Promise<Thing[]> {
   return vaults.filter(vault => {
     if (String(vault.defaults.yearn) !== 'true' && vault.defaults.origin !== 'yearn') return false
     const meta = metas.get(vault.chainId)?.[getAddress(vault.address)]
-    return !meta?.isRetired && !meta?.isHidden
+    return !meta?.isRetired
   })
 }
 
